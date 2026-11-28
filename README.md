@@ -69,7 +69,7 @@ make worker
 
 ```bash
 make setup               # go mod tidy
-make test                # go test ./...
+make test                # Go tests; PostgreSQL coverage requires TRACKMATE_TEST_DATABASE_URL
 make lint                # gofmt drift check
 make vet                 # go vet ./...
 make check               # lint, vet, and tests
@@ -95,7 +95,7 @@ Storage integration tests require a disposable PostgreSQL URL:
 TRACKMATE_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/trackmate?sslmode=disable' go test ./...
 ```
 
-The tests create and drop a temporary schema under that database.
+The tests create and drop a temporary schema under that database. `make test` and `make check` report when PostgreSQL tests are skipped.
 
 ## Local E2E Control
 

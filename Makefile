@@ -8,7 +8,7 @@ LOCAL_COMPOSE := COMPOSE_FILE=$(LOCAL_COMPOSE_FILES) docker compose
 help:
 	@printf "Available commands:\n"
 	@printf "  make setup              # go mod tidy\n"
-	@printf "  make test               # go test ./...\n"
+	@printf "  make test               # Go tests, including PostgreSQL with TRACKMATE_TEST_DATABASE_URL\n"
 	@printf "  make lint               # fail on gofmt drift under cmd/ and internal/\n"
 	@printf "  make vet                # go vet ./...\n"
 	@printf "  make check              # lint, vet, and test\n"
@@ -50,6 +50,9 @@ vet:
 
 test:
 	go test ./...
+	@if [ -z "$$TRACKMATE_TEST_DATABASE_URL" ]; then \
+		printf '%s\n' 'PostgreSQL integration tests skipped. Set TRACKMATE_TEST_DATABASE_URL to a disposable database to run them.'; \
+	fi
 
 check: lint vet test
 
