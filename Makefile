@@ -2,6 +2,7 @@
 
 LOCAL_COMPOSE_FILES := docker-compose.yml:docker-compose.local.yml
 LOCAL_COMPOSE := COMPOSE_FILE=$(LOCAL_COMPOSE_FILES) docker compose
+GO_PACKAGES := ./cmd/... ./internal/...
 
 .PHONY: help setup tidy fmt fmt-check lint vet test check migrate api worker dev docker-up docker-cache-prune docker-reset docker-db-backup docker-db-backup-stop docker-db-restore clean down logs logs-all logs-db
 
@@ -10,7 +11,7 @@ help:
 	@printf "  make setup              # go mod tidy\n"
 	@printf "  make test               # Go tests, including PostgreSQL with TRACKMATE_TEST_DATABASE_URL\n"
 	@printf "  make lint               # fail on gofmt drift under cmd/ and internal/\n"
-	@printf "  make vet                # go vet ./...\n"
+	@printf "  make vet                # Go vet under cmd/ and internal/\n"
 	@printf "  make check              # lint, vet, and test\n"
 	@printf "  make migrate            # apply Go goose migrations\n"
 	@printf "  make api                # run Go Telegram poller locally\n"
@@ -46,12 +47,13 @@ fmt-check:
 lint: fmt-check
 
 vet:
-	go vet ./...
+	go vet $(GO_PACKAGES)
 
 test:
-	go test ./...
-	@if [ -z "$$TRACKMATE_TEST_DATABASE_URL" ]; then \
-		printf '%s\n' 'PostgreSQL integration tests skipped. Set TRACKMATE_TEST_DATABASE_URL to a disposable database to run them.'; \
+	@if [ -n "$$TRACKMATE_TEST_DATABASE_URL" ]; then \
+		go test -count=1 $(GO_PACKAGES); \
+	else \
+		go test $(GO_PACKAGES) && printf '%s\n' 'PostgreSQL integration tests skipped. Set TRACKMATE_TEST_DATABASE_URL to a disposable database to run them.'; \
 	fi
 
 check: lint vet test

@@ -58,6 +58,9 @@ make docker-db-backup-stop
 and leaves application services stopped after success. This prevents the old
 polling process from writing new data after the final dump.
 
+Обе команды используют запущенный PostgreSQL напрямую. При холодном запуске
+Compose запускает PostgreSQL с `--no-recreate`, сохраняя существующий контейнер.
+
 Backups are written under `backups/` by default. That directory is ignored by
 git. The backup script uses `umask 077`, so new dump, metadata, and checksum
 files are readable only by the account that creates them.

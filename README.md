@@ -71,7 +71,7 @@ make worker
 make setup               # go mod tidy
 make test                # Go tests; PostgreSQL coverage requires TRACKMATE_TEST_DATABASE_URL
 make lint                # gofmt drift check
-make vet                 # go vet ./...
+make vet                 # Go vet under cmd/ and internal/
 make check               # lint, vet, and tests
 make migrate             # apply goose migrations
 make api                 # run Telegram poller
@@ -92,10 +92,10 @@ make clean               # remove generated local artifacts
 Storage integration tests require a disposable PostgreSQL URL:
 
 ```bash
-TRACKMATE_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/trackmate?sslmode=disable' go test ./...
+TRACKMATE_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/trackmate?sslmode=disable' make test
 ```
 
-The tests create and drop a temporary schema under that database. `make test` and `make check` report when PostgreSQL tests are skipped.
+Тесты создают и удаляют временные схемы в этой базе. При заданном DSN `make test` и `make check` заново выполняют тесты, чтобы проверить текущее состояние базы. Без DSN они сообщают о пропуске интеграционных тестов PostgreSQL.
 
 ## Local E2E Control
 

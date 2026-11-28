@@ -199,7 +199,9 @@ if [ -e "$OUTPUT_PATH" ] && [ "$FORCE" -ne 1 ]; then
   exit 1
 fi
 
-docker compose up -d "$POSTGRES_SERVICE" >/dev/null
+if ! is_service_running "$POSTGRES_SERVICE"; then
+  docker compose up -d --no-recreate "$POSTGRES_SERVICE" </dev/null >/dev/null
+fi
 wait_for_service "$POSTGRES_SERVICE" 90
 
 if [ "$STOP_APP" -eq 1 ]; then
@@ -224,7 +226,7 @@ if [ "$STOP_APP" -eq 1 ]; then
 fi
 
 echo "Creating dump: $OUTPUT_PATH"
-docker compose exec -T "$POSTGRES_SERVICE" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc > "$OUTPUT_PATH"
+docker compose exec -T "$POSTGRES_SERVICE" pg_dump -U "$DB_USER" -d "$DB_NAME" -Fc </dev/null > "$OUTPUT_PATH"
 
 POSTGRES_CID=$(container_id "$POSTGRES_SERVICE")
 [ -n "$POSTGRES_CID" ] || {
@@ -234,7 +236,7 @@ POSTGRES_CID=$(container_id "$POSTGRES_SERVICE")
 
 TEMP_ARCHIVE="/tmp/trackmate_backup_verify_$$.dump"
 docker cp "$OUTPUT_PATH" "$POSTGRES_CID:$TEMP_ARCHIVE"
-MSYS_NO_PATHCONV=1 docker compose exec -T "$POSTGRES_SERVICE" pg_restore --list "$TEMP_ARCHIVE" >/dev/null
+MSYS_NO_PATHCONV=1 docker compose exec -T "$POSTGRES_SERVICE" pg_restore --list "$TEMP_ARCHIVE" </dev/null >/dev/null
 
 cat > "$OUTPUT_PATH.meta" <<EOF
 created_at_utc=$timestamp
@@ -242,7 +244,7 @@ git_commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 postgres_service=$POSTGRES_SERVICE
 database_name=$DB_NAME
 database_user=$DB_USER
-postgres_version=$(docker compose exec -T "$POSTGRES_SERVICE" postgres --version | tr -d '\r')
+postgres_version=$(docker compose exec -T "$POSTGRES_SERVICE" postgres --version </dev/null | tr -d '\r')
 cutover_backup=$STOP_APP
 dump_file=$OUTPUT_NAME
 EOF
