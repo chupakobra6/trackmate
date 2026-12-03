@@ -8,11 +8,7 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o /out/migrate ./cmd/migrate \
-    && CGO_ENABLED=0 GOOS=linux go build -o /out/trackmate-api ./cmd/trackmate-api \
-    && CGO_ENABLED=0 GOOS=linux go build -o /out/trackmate-worker ./cmd/trackmate-worker \
-    && CGO_ENABLED=0 GOOS=linux go build -o /out/trackmate-healthcheck ./cmd/trackmate-healthcheck \
-    && CGO_ENABLED=0 GOOS=linux go build -o /out/trackmate-report ./cmd/trackmate-report
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/ ./cmd/...
 
 FROM debian:bookworm-slim
 
