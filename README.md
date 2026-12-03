@@ -67,27 +67,14 @@ make worker
 
 ## Commands
 
+Run `make help` for the maintained command list.
+
 ```bash
-make setup               # go mod tidy
-make test                # Go tests; PostgreSQL coverage requires TRACKMATE_TEST_DATABASE_URL
-make lint                # gofmt drift check
-make vet                 # Go vet under cmd/ and internal/
 make check               # lint, vet, and tests
-make migrate             # apply goose migrations
-make api                 # run Telegram poller
-make worker              # run background worker
-make docker-up           # build and start Docker services
-make docker-cache-prune  # cap unused local BuildKit cache at 2 GB
-make docker-reset        # remove Docker volume and restart stack
-make docker-db-backup    # create logical PostgreSQL dump
-make docker-db-backup-stop  # backup after stopping api and worker
-make docker-db-restore FILE=backups/trackmate.dump
-make down                # stop Docker services
 make logs                # follow api, worker, and migrate logs
-make logs-all            # follow all Docker Compose logs
-make logs-db             # follow PostgreSQL logs
-make clean               # remove generated local artifacts
 ```
+
+See [Operations](docs/operations.md) for reset, backup, restore, and production update procedures.
 
 Storage integration tests require a disposable PostgreSQL URL:
 

@@ -84,7 +84,18 @@ production-ротацию. Команды локального dump, финал�
 
 ## Restore
 
-Restore a dump into the Compose PostgreSQL service:
+Восстановление заменяет целевую базу. До остановки приложений проверь выбранный
+архив командой `pg_restore` совместимой версии PostgreSQL:
+
+```bash
+pg_restore --file=/dev/null backups/trackmate_20260528T120000Z.dump
+```
+
+Команда читает архив и генерирует SQL без подключения к базе. Проверку загрузки
+в PostgreSQL выполняй восстановлением в отдельную тестовую базу. [Документация
+PostgreSQL](https://www.postgresql.org/docs/17/app-pgrestore.html).
+
+Восстановление в PostgreSQL текущего проекта Compose:
 
 ```bash
 make docker-db-restore FILE=backups/trackmate_20260528T120000Z.dump
@@ -92,9 +103,9 @@ make docker-db-restore FILE=backups/trackmate_20260528T120000Z.dump
 
 The restore script:
 
-- verifies the dump archive with `pg_restore --list`;
 - starts Docker PostgreSQL;
 - stops `api` and `worker`;
+- copies the dump into the PostgreSQL container and reads its table of contents with `pg_restore --list`;
 - drops and recreates the target database;
 - restores the dump;
 - runs `migrate`;
