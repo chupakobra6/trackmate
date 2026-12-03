@@ -52,14 +52,6 @@ is_absolute_path() {
   esac
 }
 
-resolve_path() {
-  if is_absolute_path "$1"; then
-    printf '%s\n' "$1"
-  else
-    printf '%s/%s\n' "$REPO_ROOT" "$1"
-  fi
-}
-
 container_id() {
   docker compose ps -q "$1" 2>/dev/null || true
 }
@@ -84,14 +76,13 @@ wait_for_service() {
 
 cleanup() {
   if [ -n "$TEMP_ARCHIVE" ]; then
-    cid=$(container_id "$POSTGRES_SERVICE")
-    if [ -n "$cid" ]; then
-      MSYS_NO_PATHCONV=1 docker exec "$cid" rm -f "$TEMP_ARCHIVE" >/dev/null 2>&1 || true
-    fi
+    MSYS_NO_PATHCONV=1 docker exec "$POSTGRES_CID" rm -f "$TEMP_ARCHIVE" >/dev/null 2>&1 || true
   fi
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 validate_service_name "postgres service" "$POSTGRES_SERVICE"
 validate_service_name "api service" "$API_SERVICE"
@@ -105,7 +96,10 @@ validate_identifier "database user" "$DB_USER"
   exit 1
 }
 
-DUMP_PATH=$(resolve_path "$1")
+DUMP_PATH=$1
+if ! is_absolute_path "$DUMP_PATH"; then
+  DUMP_PATH=$REPO_ROOT/$DUMP_PATH
+fi
 [ -f "$DUMP_PATH" ] || {
   echo "Dump file not found: $DUMP_PATH" >&2
   exit 1
@@ -115,8 +109,6 @@ echo "Verifying dump archive: $DUMP_PATH"
 docker compose up -d "$POSTGRES_SERVICE" >/dev/null
 wait_for_service "$POSTGRES_SERVICE" 90
 
-docker compose stop "$API_SERVICE" "$WORKER_SERVICE" >/dev/null || true
-
 POSTGRES_CID=$(container_id "$POSTGRES_SERVICE")
 [ -n "$POSTGRES_CID" ] || {
   echo "Unable to locate container for service '$POSTGRES_SERVICE'." >&2
@@ -125,18 +117,26 @@ POSTGRES_CID=$(container_id "$POSTGRES_SERVICE")
 
 TEMP_ARCHIVE="/tmp/trackmate_restore_$$.dump"
 docker cp "$DUMP_PATH" "$POSTGRES_CID:$TEMP_ARCHIVE"
-MSYS_NO_PATHCONV=1 docker compose exec -T "$POSTGRES_SERVICE" pg_restore --list "$TEMP_ARCHIVE" >/dev/null
+# Read the data blocks by generating SQL inside the container without connecting to a database.
+MSYS_NO_PATHCONV=1 docker exec "$POSTGRES_CID" pg_restore \
+  --no-owner --no-privileges --file=/dev/null "$TEMP_ARCHIVE" </dev/null
+
+docker compose stop "$API_SERVICE" "$WORKER_SERVICE" >/dev/null || {
+  stop_status=$?
+  echo "Unable to stop application services. Restore stopped before database reset." >&2
+  exit "$stop_status"
+}
 
 echo "Resetting database '$DB_NAME'"
-docker compose exec -T "$POSTGRES_SERVICE" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
+docker exec "$POSTGRES_CID" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid();"
-docker compose exec -T "$POSTGRES_SERVICE" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
+docker exec "$POSTGRES_CID" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE IF EXISTS \"$DB_NAME\";"
-docker compose exec -T "$POSTGRES_SERVICE" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
+docker exec "$POSTGRES_CID" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c "CREATE DATABASE \"$DB_NAME\";"
 
 echo "Restoring dump into '$DB_NAME'"
-MSYS_NO_PATHCONV=1 docker compose exec -T "$POSTGRES_SERVICE" pg_restore \
+MSYS_NO_PATHCONV=1 docker exec "$POSTGRES_CID" pg_restore \
   -U "$DB_USER" \
   -d "$DB_NAME" \
   --clean \

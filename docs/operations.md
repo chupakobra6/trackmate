@@ -65,6 +65,21 @@ Backups are written under `backups/` by default. That directory is ignored by
 git. The backup script uses `umask 077`, so new dump, metadata, and checksum
 files are readable only by the account that creates them.
 
+Скрипт готовит комплект в закрытом каталоге `<путь к дампу>.lock` рядом с
+назначением. Второй запуск на тот же путь завершится до вызова Docker.
+После проверки оглавления через `pg_restore --list` скрипт готовит метаданные
+и SHA-256, публикует сопутствующие файлы и затем дамп. Для SHA-256 нужен
+`sha256sum`, `shasum` или `openssl`. Путь `--output` с переводом строки
+отклоняется до подготовки комплекта и вызова Docker.
+
+Перед остановкой для финальной копии скрипт подтверждает состояние `api` и
+`worker` по Compose. При ошибке чтения или переходном состоянии он завершает
+работу без остановки приложений. При обычной ошибке после остановки он
+запускает ранее работавшие сервисы. В режиме `--force` ошибка до публикации
+дампа сохраняет прежний комплект. Если после аварийного завершения остался
+рабочий каталог, перед повтором проверь, что прежний процесс завершился,
+сверь комплект и сохрани оставшиеся внутри материалы восстановления.
+
 Production-копии переданы общему контуру `starskyproject/ops/backup`:
 согласованный online `pg_dump` на NL каждые 6 часов, шифрование age, независимая
 доставка на RU и ежедневная точка на Яндекс Диске. 17 ноября 2026 облачная копия
@@ -84,33 +99,27 @@ production-ротацию. Команды локального dump, финал�
 
 ## Restore
 
-Восстановление заменяет целевую базу. До остановки приложений проверь выбранный
-архив командой `pg_restore` совместимой версии PostgreSQL:
-
-```bash
-pg_restore --file=/dev/null backups/trackmate_20260528T120000Z.dump
-```
-
-Команда читает архив и генерирует SQL без подключения к базе. Проверку загрузки
-в PostgreSQL выполняй восстановлением в отдельную тестовую базу. [Документация
-PostgreSQL](https://www.postgresql.org/docs/17/app-pgrestore.html).
-
-Восстановление в PostgreSQL текущего проекта Compose:
+Восстановление заменяет базу текущего проекта Compose:
 
 ```bash
 make docker-db-restore FILE=backups/trackmate_20260528T120000Z.dump
 ```
 
-The restore script:
+Make передаёт `FILE` как точный путь к архиву. Относительный путь отсчитывается
+от корня проекта.
 
-- starts Docker PostgreSQL;
-- stops `api` and `worker`;
-- copies the dump into the PostgreSQL container and reads its table of contents with `pg_restore --list`;
-- drops and recreates the target database;
-- restores the dump;
-- runs `migrate`;
-- starts `api` and `worker`;
-- waits for both services to become healthy.
+1. Скрипт запускает PostgreSQL и копирует архив в его контейнер. До остановки
+   приложений `pg_restore --file=/dev/null` читает заголовок, оглавление и
+   данные архива и генерирует SQL без подключения к базе.
+2. После успешного чтения скрипт останавливает `api` и `worker`. Ошибка
+   копирования, чтения или остановки прерывает вход до замены базы.
+3. Скрипт пересоздаёт целевую базу и загружает архив в тот же контейнер
+   PostgreSQL, в котором проверил чтение. Затем выполняет миграции, запускает
+   приложения и ждёт их готовности.
+
+Проверку загрузки, расширений и разрешений выполняй восстановлением в
+отдельную тестовую базу. При выходе скрипт пытается удалить свою временную
+копию архива. [Документация PostgreSQL](https://www.postgresql.org/docs/17/app-pgrestore.html).
 
 ## Production Update Shape
 

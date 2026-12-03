@@ -85,9 +85,10 @@ docker-db-backup:
 docker-db-backup-stop:
 	sh scripts/backup_docker_db.sh --stop-app
 
+docker-db-restore: export TRACKMATE_RESTORE_FILE := $(value FILE)
 docker-db-restore:
-	@test -n "$(FILE)" || (echo "FILE is required. Example: make docker-db-restore FILE=backups/trackmate.dump" && exit 1)
-	sh scripts/restore_docker_db.sh "$(FILE)"
+	@test -n "$$TRACKMATE_RESTORE_FILE" || (echo "FILE is required. Example: make docker-db-restore FILE=backups/trackmate.dump" && exit 1)
+	sh scripts/restore_docker_db.sh "$$TRACKMATE_RESTORE_FILE"
 
 clean:
 	rm -rf tmp
