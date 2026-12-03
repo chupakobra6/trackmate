@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -47,11 +48,40 @@ func run() error {
 	}
 	service := bot.NewService(store, tg, logger, cfg.DefaultTimezone, me.ID)
 
+	return pollTelegramUpdates(ctx, logger, func(ctx context.Context, offset int64) ([]telegram.Update, error) {
+		return tg.PollUpdates(ctx, offset, cfg.PollTimeout)
+	}, func(batchCtx context.Context, update telegram.Update) error {
+		updateCtx := observability.WithUpdateID(observability.EnsureTraceID(batchCtx), update.UpdateID)
+		telegram.LogIncomingUpdate(updateCtx, logger, update)
+		answer, handleErr := service.HandleUpdate(updateCtx, update)
+		if update.Callback != nil {
+			answerID := update.Callback.ID
+			if answer.ID != "" {
+				answerID = answer.ID
+			}
+			if err := tg.AnswerCallbackQuery(updateCtx, telegram.AnswerCallbackQueryRequest{CallbackQueryID: answerID, Text: answer.Text}); err != nil {
+				logger.WarnContext(updateCtx, "answer_callback_failed", "error", err)
+			}
+		}
+		return handleErr
+	})
+}
+
+// After Telegram's retention window, updates in the acknowledged prefix cannot
+// be returned again. Forget the offset before Telegram can start a new ID sequence.
+const telegramOffsetIdleLimit = 24 * time.Hour
+
+func pollTelegramUpdates(ctx context.Context, logger *slog.Logger, poll func(context.Context, int64) ([]telegram.Update, error), handle func(context.Context, telegram.Update) error) error {
 	var offset int64
+	var offsetAdvancedAt time.Time
 	var pollErrorStreak int
 	var updateErrorStreak int
 	for {
-		updates, err := tg.PollUpdates(ctx, offset, cfg.PollTimeout)
+		if offset != 0 && time.Since(offsetAdvancedAt) >= telegramOffsetIdleLimit {
+			logger.DebugContext(ctx, "poll_offset_expired", "previous_offset", offset)
+			offset = 0
+		}
+		updates, err := poll(ctx, offset)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
@@ -66,23 +96,11 @@ func run() error {
 			continue
 		}
 		pollErrorStreak = 0
-		nextOffset, err := processUpdates(ctx, offset, updates, func(batchCtx context.Context, update telegram.Update) error {
-			updateCtx := observability.WithUpdateID(observability.EnsureTraceID(batchCtx), update.UpdateID)
-			telegram.LogIncomingUpdate(updateCtx, logger, update)
-			answer, handleErr := service.HandleUpdate(updateCtx, update)
-			if update.Callback != nil {
-				answerID := update.Callback.ID
-				text := answer.Text
-				if answer.ID != "" {
-					answerID = answer.ID
-				}
-				if err := tg.AnswerCallbackQuery(updateCtx, telegram.AnswerCallbackQueryRequest{CallbackQueryID: answerID, Text: text}); err != nil {
-					logger.WarnContext(updateCtx, "answer_callback_failed", "error", err)
-				}
-			}
-			return handleErr
-		})
-		offset = nextOffset
+		nextOffset, err := processUpdates(ctx, offset, updates, handle)
+		if nextOffset != offset {
+			offset = nextOffset
+			offsetAdvancedAt = time.Now()
+		}
 		if err == nil {
 			updateErrorStreak = 0
 			continue

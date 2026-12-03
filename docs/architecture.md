@@ -44,6 +44,12 @@ updates before it form the acknowledged prefix. Trackmate intentionally has no
 second in-memory dispatch queue, so process shutdown cannot strand fetched work
 behind an already advanced cursor.
 
+Через 24 часа без продвижения позиции poller запрашивает обновления с `offset=0`.
+К этому моменту бот уже обработал все обновления со старыми ID до прежней
+позиции, а Telegram хранит каждое обновление до 24 часов. Это позволяет прочитать
+новую последовательность ID после недельной паузы. Неуспешный обработчик
+по-прежнему оставляет своё обновление неподтверждённым. [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+
 The worker serializes ticks with a schema-namespaced PostgreSQL session
 advisory lock. The lock owns one acquired `pgxpool.Conn` from
 `pg_try_advisory_lock` through
