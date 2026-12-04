@@ -38,6 +38,16 @@ func scriptEnv(t *testing.T, mode string) (string, []string) {
 		}
 	}
 	fake := `#!/bin/sh
+case "$MODE:$1" in
+  restore*:compose)
+    [ "$2" = -f ] && [ "$3" = docker-compose.yml ] && [ "$4" = -f ] && [ "$5" = docker-compose.local.yml ] || {
+      printf 'UNEXPECTED: restore did not select the local Compose files\n' >> "$RECEIPTS"
+      exit 98
+    }
+    shift 5
+    set -- compose "$@"
+    ;;
+esac
 printf '%s\n' "$*" >> "$RECEIPTS"
 case "$*" in
   'compose config --services') [ "$MODE" = config_fail ] && exit 44; printf 'postgres\napi\nworker\n'; exit 0 ;;
@@ -47,7 +57,7 @@ case "$*" in
   'inspect --format {{.State.Status}} fake-worker') printf 'running\n'; exit 0 ;;
   'compose up -d worker') case "$MODE" in cutover_*) exit 0 ;; esac ;;
   'compose stop worker') case "$MODE" in cutover_*) exit 0 ;; esac ;;
-  'compose up -d postgres') case "$MODE" in restore|restore_path) exit 0 ;; esac ;;
+  'compose up -d --no-recreate postgres') case "$MODE" in restore*) exit 0 ;; esac ;;
   'compose stop api worker') [ "$MODE" = restore ] && exit 0 ;;
   'compose ps -q postgres') printf 'fake-postgres\n'; exit 0 ;;
   'inspect --format {{.State.Status}} fake-postgres') case "$MODE" in backup|nohash|cutover_*|openssl_*|config_fail|openssl_*|config_fail) printf 'running\n'; exit 0 ;; esac ;;
@@ -57,13 +67,24 @@ case "$*" in
   'exec fake-postgres pg_restore --list /tmp/trackmate_backup_verify_'*'.dump') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) exit 0 ;; esac ;;
   'exec fake-postgres postgres --version') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) printf 'PostgreSQL fake\n'; exit 0 ;; esac ;;
   'exec fake-postgres rm -f /tmp/trackmate_backup_verify_'*'.dump') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) exit 0 ;; esac ;;
-  'cp '*" fake-postgres:/tmp/trackmate_restore_"*'.dump')
+  'exec fake-postgres mkdir -m 700 /tmp/trackmate_restore_trackmate.lock') case "$MODE" in restore*) exit 0 ;; esac ;;
+  'exec fake-postgres mktemp -d /tmp/trackmate_restore_trackmate.lock/stage.XXXXXXXX') case "$MODE" in restore*) printf '/tmp/trackmate_restore_trackmate.lock/stage.012345ab\n'; exit 0 ;; esac ;;
+  'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c SELECT oid FROM pg_database WHERE datname = '\''trackmate'\') case "$MODE" in restore*) printf '100\n'; exit 0 ;; esac ;;
+  'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c SELECT oid FROM pg_database WHERE datname = '\''trackmate_restore_012345ab_stage'\')
     case "$MODE" in
-      restore) exit 0 ;;
+      restore) printf '101\n'; exit 0 ;;
+      restore_path|restore_checksum) exit 0 ;;
+    esac ;;
+  'cp '*" fake-postgres:/tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump")
+    case "$MODE" in
+      restore|restore_checksum) exit 0 ;;
       restore_path) printf '%s' "$2" > "$RESTORE_SOURCE_RECEIPTS"; exit 43 ;;
     esac ;;
-  'exec fake-postgres pg_restore --no-owner --no-privileges --file=/dev/null /tmp/trackmate_restore_'*'.dump') [ "$MODE" = restore ] && exit 43 ;;
-  'exec fake-postgres rm -f /tmp/trackmate_restore_'*'.dump') case "$MODE" in restore|restore_path) exit 0 ;; esac ;;
+  'exec fake-postgres sha256sum /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump') [ "$MODE" = restore_checksum ] && { printf '%064d  archive.dump\n' 0; exit 0; } ;;
+  'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c CREATE DATABASE "trackmate_restore_012345ab_stage" TEMPLATE template0'|'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c DROP DATABASE "trackmate_restore_012345ab_stage"') [ "$MODE" = restore ] && exit 0 ;;
+  'exec -i fake-postgres sh -c umask 077; cat > "$1.new" && mv "$1.new" "$1" sh /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt') case "$MODE" in restore*) cat >/dev/null; exit 0 ;; esac ;;
+  'exec fake-postgres pg_restore -U postgres -d trackmate_restore_012345ab_stage --single-transaction --no-owner --no-privileges /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump') [ "$MODE" = restore ] && exit 43 ;;
+  'exec fake-postgres rm -f /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt.new'|'exec fake-postgres rmdir /tmp/trackmate_restore_trackmate.lock/stage.012345ab'|'exec fake-postgres rmdir /tmp/trackmate_restore_trackmate.lock') case "$MODE" in restore*) exit 0 ;; esac ;;
 esac
 printf 'UNEXPECTED: %s\n' "$*" >> "$RECEIPTS"
 exit 99
@@ -155,7 +176,7 @@ func TestForceBackupPreservesExistingFilesOnPartialDump(t *testing.T) {
 	}
 }
 
-func TestRestoreArchiveReadFailurePrecedesStopAndDatabaseWrites(t *testing.T) {
+func TestRestoreArchiveLoadFailureCannotReplaceOriginalDatabase(t *testing.T) {
 	dir, env := scriptEnv(t, "restore")
 	dump := filepath.Join(dir, "backup.dump")
 	if err := os.WriteFile(dump, []byte("invalid archive"), 0600); err != nil {
@@ -163,21 +184,59 @@ func TestRestoreArchiveReadFailurePrecedesStopAndDatabaseWrites(t *testing.T) {
 	}
 	out := runScript(t, env, 43, "restore_docker_db.sh", dump)
 	calls := receipts(t, dir)
-	var copied, checked, cleaned bool
+	var copied, attempted, cleanedStage bool
 	for _, call := range calls {
 		switch {
-		case strings.HasPrefix(call, "compose stop "), strings.Contains(call, " psql "):
-			t.Errorf("unverified archive reached application or database mutation: %s", call)
+		case strings.HasPrefix(call, "compose stop "), strings.Contains(call, `DROP DATABASE "trackmate"`), strings.Contains(call, "ALTER DATABASE"):
+			t.Errorf("failed archive reached application or original database mutation: %s", call)
 		case strings.HasPrefix(call, "cp "+dump+" fake-postgres:/tmp/trackmate_restore_"):
 			copied = true
-		case strings.Contains(call, " pg_restore --no-owner --no-privileges --file=/dev/null /tmp/trackmate_restore_"):
-			checked = copied
-		case strings.HasPrefix(call, "exec fake-postgres rm -f /tmp/trackmate_restore_"):
-			cleaned = checked
+		case strings.Contains(call, "pg_restore -U postgres -d trackmate_restore_012345ab_stage --single-transaction"):
+			attempted = copied
+		case strings.Contains(call, `DROP DATABASE "trackmate_restore_012345ab_stage"`):
+			cleanedStage = attempted
 		}
 	}
-	if !cleaned {
-		t.Fatalf("expected copy, rejected archive read, and cleanup in order: %q\n%s", calls, out)
+	if !cleanedStage {
+		t.Fatalf("expected copy, rejected staging restore, and cleanup in order: %q\n%s", calls, out)
+	}
+}
+
+func TestRestoreChecksumMismatchPrecedesStagingAndAppStop(t *testing.T) {
+	dir, env := scriptEnv(t, "restore_checksum")
+	dump := filepath.Join(dir, "backup.dump")
+	for path, value := range map[string]string{dump: "candidate dump", dump + ".sha256": strings.Repeat("1", 64) + "  backup.dump\n"} {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := runScript(t, env, 1, "restore_docker_db.sh", dump)
+	if !strings.Contains(out, "SHA-256 mismatch") {
+		t.Fatalf("expected checksum diagnosis: %s", out)
+	}
+	for _, call := range receipts(t, dir) {
+		if strings.HasPrefix(call, "compose stop ") || strings.Contains(call, "CREATE DATABASE") || strings.Contains(call, " pg_restore ") {
+			t.Errorf("mismatched backup reached staging or cutover: %s", call)
+		}
+	}
+}
+
+func TestRestoreRejectsNoncanonicalTargetBeforeDocker(t *testing.T) {
+	for _, override := range []string{
+		"TRACKMATE_DB_NAME=restore_alt", "TRACKMATE_DB_USER=custom_user", "TRACKMATE_MIGRATE_SERVICE=other-migrate",
+		"TRACKMATE_API_SERVICE=other-api", "TRACKMATE_WORKER_SERVICE=other-worker", "TRACKMATE_POSTGRES_SERVICE=other-postgres",
+		"COMPOSE_FILE=docker-compose.production.yml",
+	} {
+		t.Run(override, func(t *testing.T) {
+			dir, env := scriptEnv(t, "restore")
+			out := runScript(t, append(env, override), 1, "restore_docker_db.sh", "unused.dump")
+			if !strings.Contains(out, "Local Trackmate restore") {
+				t.Errorf("expected unsupported target diagnosis: %s", out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "receipts")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unsupported target reached Docker: %v", err)
+			}
+		})
 	}
 }
 
@@ -389,7 +448,7 @@ func TestRestoreUsesExactArchivePath(t *testing.T) {
 				t.Errorf("copied from %q, want %q: %v", data, dump, err)
 			}
 			for _, call := range receipts(t, dir) {
-				if strings.HasPrefix(call, "compose stop ") || strings.Contains(call, " pg_restore ") || strings.Contains(call, " psql ") {
+				if strings.HasPrefix(call, "compose stop ") || strings.Contains(call, " pg_restore ") || strings.Contains(call, "CREATE DATABASE") || strings.Contains(call, "ALTER DATABASE") {
 					t.Errorf("copy refusal reached a later step: %s", call)
 				}
 			}
