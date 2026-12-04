@@ -2,6 +2,7 @@
 
 LOCAL_COMPOSE_FILES := docker-compose.yml:docker-compose.local.yml
 LOCAL_COMPOSE := COMPOSE_FILE=$(LOCAL_COMPOSE_FILES) docker compose
+LOCAL_UP := $(LOCAL_COMPOSE) up --build --wait --wait-timeout 60
 GO_PACKAGES := ./cmd/... ./internal/...
 
 .PHONY: help setup tidy fmt fmt-check lint vet test check migrate api worker dev docker-up docker-cache-prune docker-reset docker-db-backup docker-db-backup-stop docker-db-restore clean down logs logs-all logs-db
@@ -16,7 +17,7 @@ help:
 	@printf "  make migrate            # apply Go goose migrations\n"
 	@printf "  make api                # run Go Telegram poller locally\n"
 	@printf "  make worker             # run Go worker locally\n"
-	@printf "  make docker-up          # build and start local Docker stack\n"
+	@printf "  make docker-up          # собрать локальный Docker-стек и дождаться готовности\n"
 	@printf "  make docker-cache-prune # cap unused local BuildKit cache at 2 GB\n"
 	@printf "  make docker-reset       # remove local Docker DB volume and restart stack\n"
 	@printf "  make docker-db-backup   # create logical PostgreSQL dump\n"
@@ -70,14 +71,18 @@ worker:
 dev: docker-up
 
 docker-up:
-	$(LOCAL_COMPOSE) up -d --build
+	$(LOCAL_UP)
 	$(MAKE) docker-cache-prune
 
 docker-cache-prune:
 	docker buildx prune --force --max-used-space 2GB
 
 docker-reset:
-	COMPOSE_FILE=$(LOCAL_COMPOSE_FILES) sh scripts/reset_docker_db.sh
+	@printf 'Resetting docker postgres volume...\n'
+	$(LOCAL_COMPOSE) down -v
+	$(LOCAL_UP)
+	$(LOCAL_COMPOSE) ps
+	@printf 'Docker database reset complete.\n'
 
 docker-db-backup:
 	sh scripts/backup_docker_db.sh

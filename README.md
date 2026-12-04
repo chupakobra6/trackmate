@@ -39,18 +39,20 @@ Control endpoints are disabled when `TRACKMATE__ENVIRONMENT=production`.
 ## Quick Start
 
 ```bash
-make setup
 cp .env.example .env
+# Укажи в .env токен разрешённого тестового бота в TRACKMATE__BOT_TOKEN.
 make docker-up
 docker compose ps
 ```
 
 The local Compose override makes services start only through an explicit
 command; restarting Docker Desktop does not start them automatically. Run
-`make down` when the local stack is no longer needed. `make docker-up` also
-caps unused BuildKit cache at 2 GB after a successful build without removing
-images, containers, or volumes. The base Compose file retains the production
-restart policy.
+`make down` when the local stack is no longer needed. The base Compose file
+retains the production restart policy.
+
+`make docker-up` и `make dev` ждут миграций и готовности приложений.
+При ошибке посмотри `make logs`. После успешного запуска команда ограничивает
+неиспользуемый кэш BuildKit 2 ГБ, сохраняя образы, контейнеры и тома.
 
 For local non-Docker processes:
 

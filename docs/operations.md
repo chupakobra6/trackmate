@@ -13,6 +13,7 @@ Fresh local start:
 
 ```bash
 cp .env.example .env
+# Укажи в .env токен разрешённого тестового бота в TRACKMATE__BOT_TOKEN.
 make docker-up
 docker compose ps
 docker compose logs --tail=200 migrate api worker
@@ -24,10 +25,17 @@ Run `make down` after local or E2E work to remove the stopped containers while
 preserving the PostgreSQL volume and built images. The base Compose file keeps
 `restart: unless-stopped` for the production VPS.
 
-`make docker-up` caps unused BuildKit cache at 2 GB after each successful
-build. The same safe cleanup can be run directly with
-`make docker-cache-prune`; it does not remove images, containers, networks, or
-volumes. Compose also rotates each service log at 10 MB and keeps three files.
+`make docker-up` и `make dev` ждут завершения миграций и проверок готовности
+обоих приложений. После запуска сервисов Compose отводит до 60 секунд на
+проверки. API отмечает готовность после получения данных бота из Telegram.
+Worker с включённым E2E-управлением отмечает готовность после открытия своего
+HTTP-порта. Каждое приложение также проверяет подключение к БД. При перезапуске
+контейнера отметка сбрасывается. При ошибке посмотри `make logs`.
+
+После успешного запуска `make docker-up` ограничивает неиспользуемый кэш
+BuildKit 2 ГБ. Эту очистку можно отдельно запустить через `make docker-cache-prune`.
+Она сохраняет образы, контейнеры, сети и тома. Compose ротирует журналы сервисов
+по достижении 10 МБ и хранит по три файла.
 
 Full local database reset:
 

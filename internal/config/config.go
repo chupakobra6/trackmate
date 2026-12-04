@@ -17,6 +17,7 @@ type Config struct {
 	LogLevel          string
 	Environment       string
 	ControlHTTPAddr   string
+	StartupReadyFile  string
 	PollTimeout       int
 }
 
@@ -30,6 +31,7 @@ func Load() (Config, error) {
 		LogLevel:          getEnvDefault("TRACKMATE__LOG_LEVEL", "INFO"),
 		Environment:       getEnvDefault("TRACKMATE__ENVIRONMENT", "development"),
 		ControlHTTPAddr:   os.Getenv("TRACKMATE__CONTROL_HTTP_ADDR"),
+		StartupReadyFile:  strings.TrimSpace(os.Getenv("TRACKMATE__STARTUP_READY_FILE")),
 		PollTimeout:       getEnvIntDefault("TRACKMATE__POLL_TIMEOUT_SECONDS", 25),
 	}
 	if cfg.DatabaseURL == "" {
@@ -54,6 +56,16 @@ func (c Config) IsProduction() bool {
 
 func (c Config) ControlEnabled() bool {
 	return c.ControlHTTPAddr != "" && !c.IsProduction()
+}
+
+func (c Config) MarkStartupReady() error {
+	if c.StartupReadyFile == "" {
+		return nil
+	}
+	if err := os.WriteFile(c.StartupReadyFile, nil, 0o600); err != nil {
+		return fmt.Errorf("mark startup ready: %w", err)
+	}
+	return nil
 }
 
 func getEnvDefault(key, fallback string) string {

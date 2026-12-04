@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -20,23 +21,31 @@ type Server struct {
 	Logger *slog.Logger
 }
 
-func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+func (s *Server) ListenAndServe(ctx context.Context, addr string, onListening func() error) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /control/reset", s.handleReset)
 	mux.HandleFunc("GET /control/topics", s.handleTopics)
 	mux.HandleFunc("POST /control/clock", s.handleClock)
 	mux.HandleFunc("POST /control/tick", s.handleTick)
 	server := &http.Server{Addr: addr, Handler: mux}
+	if s.Logger != nil {
+		s.Logger.InfoContext(ctx, "control_server_starting", "addr", addr)
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	if err := onListening(); err != nil {
+		_ = listener.Close()
+		return err
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	if s.Logger != nil {
-		s.Logger.InfoContext(ctx, "control_server_starting", "addr", addr)
-	}
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil

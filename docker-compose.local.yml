@@ -1,3 +1,13 @@
+x-local-startup: &local-startup
+  environment:
+    TRACKMATE__STARTUP_READY_FILE: /run/trackmate-ready/ready
+  tmpfs:
+    - /run/trackmate-ready:mode=0700
+  healthcheck:
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
 services:
   postgres:
     restart: "no"
@@ -6,7 +16,9 @@ services:
     restart: "no"
 
   api:
+    <<: *local-startup
     restart: "no"
 
   worker:
+    <<: *local-startup
     restart: "no"

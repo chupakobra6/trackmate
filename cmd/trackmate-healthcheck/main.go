@@ -22,6 +22,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.StartupReadyFile != "" {
+		info, err := os.Stat(cfg.StartupReadyFile)
+		if err != nil {
+			return fmt.Errorf("startup not ready: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("startup readiness path must be a regular file")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)

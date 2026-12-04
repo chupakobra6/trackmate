@@ -45,10 +45,12 @@ func run() error {
 	if cfg.ControlEnabled() {
 		server := &control.Server{Store: store, Worker: runner, Logger: logger}
 		go func() {
-			if err := server.ListenAndServe(ctx, cfg.ControlHTTPAddr); err != nil {
+			if err := server.ListenAndServe(ctx, cfg.ControlHTTPAddr, cfg.MarkStartupReady); err != nil {
 				logger.ErrorContext(ctx, "control_server_failed", "error", err)
 			}
 		}()
+	} else if err := cfg.MarkStartupReady(); err != nil {
+		return err
 	}
 	ticker := time.NewTicker(time.Duration(cfg.WorkerTickSeconds) * time.Second)
 	defer ticker.Stop()

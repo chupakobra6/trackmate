@@ -47,6 +47,9 @@ func run() error {
 		return err
 	}
 	service := bot.NewService(store, tg, logger, cfg.DefaultTimezone, me.ID)
+	if err := cfg.MarkStartupReady(); err != nil {
+		return err
+	}
 
 	return pollTelegramUpdates(ctx, logger, func(ctx context.Context, offset int64) ([]telegram.Update, error) {
 		return tg.PollUpdates(ctx, offset, cfg.PollTimeout)
