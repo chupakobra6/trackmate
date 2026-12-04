@@ -43,13 +43,16 @@ cd /Users/igor/projects/trackmate
 make docker-up
 ```
 
-В соседнем runner-репозитории:
+Если настраиваешь runner впервые, подготовь `.env` и авторизуй тестового пользователя
+по [инструкции runner](https://github.com/chupakobra6/telegram-bot-e2e-test-tool/blob/main/docs/setup.md).
+Затем в соседнем репозитории подготовь фикстуры, выполни локальные тесты и проверь
+авторизацию перед обращением к Telegram:
 
 ```bash
 cd /Users/igor/projects/telegram-bot-e2e-test-tool
 make fixtures
-make doctor
 go test ./...
+make doctor
 ```
 
 ## Темы
