@@ -37,7 +37,11 @@ func scriptEnv(t *testing.T, mode string) (string, []string) {
 			t.Fatal(err)
 		}
 	}
+	apiID := strings.Repeat("1", 64)
+	workerID := strings.Repeat("2", 64)
 	fake := `#!/bin/sh
+api_id=` + apiID + `
+worker_id=` + workerID + `
 case "$MODE:$1" in
   restore*:compose)
     [ "$2" = -f ] && [ "$3" = docker-compose.yml ] && [ "$4" = -f ] && [ "$5" = docker-compose.local.yml ] || {
@@ -49,6 +53,23 @@ case "$MODE:$1" in
     ;;
 esac
 printf '%s\n' "$*" >> "$RECEIPTS"
+if [ "$MODE" = restore_restart ]; then
+  case "$*" in
+    'compose ps --all -q api') printf '%s\n' "$api_id"; exit 0 ;;
+    'compose ps --all -q worker') printf '%s\n' "$worker_id"; exit 0 ;;
+    "inspect --format {{.State.Status}} $api_id") printf 'running\n'; exit 0 ;;
+    "inspect --format {{.State.Status}} $worker_id") printf 'exited\n'; exit 0 ;;
+    'inspect --format {{index .Config.Labels "com.docker.compose.project"}} fake-postgres') printf 'fixture\n'; exit 0 ;;
+    'compose build migrate') exit 0 ;;
+    'compose config --images migrate') printf 'fixture-migrate\n'; exit 0 ;;
+    'image inspect --format {{.Id}} fixture-migrate') printf 'fixture-image-id\n'; exit 0 ;;
+    'compose stop api worker') exit 44 ;;
+    "start $api_id") exit 0 ;;
+    "inspect --format {{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} $api_id") printf 'healthy\n'; exit 0 ;;
+    'exec fake-postgres psql '*"to_regclass('public.goose_db_version')"*) printf 't|f|t\n'; exit 0 ;;
+    'exec fake-postgres psql '*version_id=202605280001*) printf 't\n'; exit 0 ;;
+  esac
+fi
 case "$*" in
   'compose config --services') [ "$MODE" = config_fail ] && exit 44; printf 'postgres\napi\nworker\n'; exit 0 ;;
   'compose ps --all -q api'|'compose ps -q api') case "$MODE" in cutover_ps) exit 41 ;; cutover_inspect) printf 'fake-api\n'; exit 0 ;; esac ;;
@@ -72,18 +93,18 @@ case "$*" in
   'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c SELECT oid FROM pg_database WHERE datname = '\''trackmate'\') case "$MODE" in restore*) printf '100\n'; exit 0 ;; esac ;;
   'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c SELECT oid FROM pg_database WHERE datname = '\''trackmate_restore_012345ab_stage'\')
     case "$MODE" in
-      restore) printf '101\n'; exit 0 ;;
+      restore|restore_restart) printf '101\n'; exit 0 ;;
       restore_path|restore_checksum) exit 0 ;;
     esac ;;
   'cp '*" fake-postgres:/tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump")
     case "$MODE" in
-      restore|restore_checksum) exit 0 ;;
+      restore|restore_restart|restore_checksum) exit 0 ;;
       restore_path) printf '%s' "$2" > "$RESTORE_SOURCE_RECEIPTS"; exit 43 ;;
     esac ;;
   'exec fake-postgres sha256sum /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump') [ "$MODE" = restore_checksum ] && { printf '%064d  archive.dump\n' 0; exit 0; } ;;
-  'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c CREATE DATABASE "trackmate_restore_012345ab_stage" TEMPLATE template0'|'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c DROP DATABASE "trackmate_restore_012345ab_stage"') [ "$MODE" = restore ] && exit 0 ;;
+  'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c CREATE DATABASE "trackmate_restore_012345ab_stage" TEMPLATE template0'|'exec fake-postgres psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 -c DROP DATABASE "trackmate_restore_012345ab_stage"') case "$MODE" in restore|restore_restart) exit 0 ;; esac ;;
   'exec -i fake-postgres sh -c umask 077; cat > "$1.new" && mv "$1.new" "$1" sh /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt') case "$MODE" in restore*) cat >/dev/null; exit 0 ;; esac ;;
-  'exec fake-postgres pg_restore -U postgres -d trackmate_restore_012345ab_stage --single-transaction --no-owner --no-privileges /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump') [ "$MODE" = restore ] && exit 43 ;;
+  'exec fake-postgres pg_restore -U postgres -d trackmate_restore_012345ab_stage --single-transaction --no-owner --no-privileges /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump') case "$MODE" in restore) exit 43 ;; restore_restart) exit 0 ;; esac ;;
   'exec fake-postgres rm -f /tmp/trackmate_restore_trackmate.lock/stage.012345ab/archive.dump /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt /tmp/trackmate_restore_trackmate.lock/stage.012345ab/receipt.new'|'exec fake-postgres rmdir /tmp/trackmate_restore_trackmate.lock/stage.012345ab'|'exec fake-postgres rmdir /tmp/trackmate_restore_trackmate.lock') case "$MODE" in restore*) exit 0 ;; esac ;;
 esac
 printf 'UNEXPECTED: %s\n' "$*" >> "$RECEIPTS"
@@ -199,6 +220,31 @@ func TestRestoreArchiveLoadFailureCannotReplaceOriginalDatabase(t *testing.T) {
 	}
 	if !cleanedStage {
 		t.Fatalf("expected copy, rejected staging restore, and cleanup in order: %q\n%s", calls, out)
+	}
+}
+
+func TestRestoreRollbackRestartsOnlyPreviouslyRunningContainer(t *testing.T) {
+	dir, env := scriptEnv(t, "restore_restart")
+	dump := filepath.Join(dir, "backup.dump")
+	if err := os.WriteFile(dump, []byte("fixture archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := runScript(t, env, 44, "restore_docker_db.sh", dump)
+	if !strings.Contains(out, "Previously running application containers are ready.") {
+		t.Fatalf("rollback did not confirm the prior container's readiness: %s", out)
+	}
+	calls := receipts(t, dir)
+	apiID := strings.Repeat("1", 64)
+	stop := slices.Index(calls, "compose stop api worker")
+	start := slices.Index(calls, "start "+apiID)
+	ready := slices.Index(calls, "inspect --format {{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} "+apiID)
+	if stop < 0 || start <= stop || ready <= start {
+		t.Fatalf("expected stop, exact prior container start, and readiness in order: %q", calls)
+	}
+	for _, call := range calls {
+		if (strings.HasPrefix(call, "start ") && call != "start "+apiID) || strings.HasPrefix(call, "compose start ") {
+			t.Errorf("unexpected rollback command: %s", call)
+		}
 	}
 }
 

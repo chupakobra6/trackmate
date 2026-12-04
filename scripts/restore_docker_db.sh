@@ -23,18 +23,19 @@ MIGRATION_CHECKED=0
 MIGRATION_ID=""
 STOP_ATTEMPTED=0
 START_ATTEMPTED=0
-WAS_RUNNING=""
+RUNNING_CONTAINERS=""
 
 fail() { echo "$*" >&2; exit 1; }
 compose() { docker compose -f docker-compose.yml -f docker-compose.local.yml "$@"; }
 
 container_id() { compose ps -q "$1"; }
 
-wait_for_service() {
-  service=$1
+wait_for_ready() (
+  target=$1
+  container=${2:-}
   attempts=90
   while [ "$attempts" -gt 0 ]; do
-    cid=$(container_id "$service") || return 1
+    cid=${container:-$(container_id "$target")} || return 1
     if [ -n "$cid" ]; then
       state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid") || return 1
       case "$state" in healthy|running) return 0 ;; esac
@@ -42,8 +43,17 @@ wait_for_service() {
     attempts=$((attempts - 1))
     sleep 2
   done
-  echo "Timed out waiting for service '$service' to become ready." >&2
+  echo "Timed out waiting for '$target' to become ready." >&2
   return 1
+)
+
+restart_original_containers() {
+  [ "$(container_id "$POSTGRES_SERVICE")" = "$POSTGRES_CID" ] || return 1
+  # Full IDs were recorded before stopping. Start exactly those containers without Compose dependencies.
+  docker start $RUNNING_CONTAINERS >/dev/null || return 1
+  for original in $RUNNING_CONTAINERS; do
+    wait_for_ready "$original" "$original" || return 1
+  done
 }
 
 pg() { MSYS_NO_PATHCONV=1 docker exec "$POSTGRES_CID" "$@"; }
@@ -149,10 +159,12 @@ cleanup() {
         exit "$status"
       else
         echo "Original database state confirmed."
-        if [ -n "$WAS_RUNNING" ]; then
-          [ "$(container_id "$POSTGRES_SERVICE")" = "$POSTGRES_CID" ] &&
-            compose start $WAS_RUNNING >/dev/null ||
-            echo "Previous database is restored, but its application services could not restart." >&2
+        if [ -n "$RUNNING_CONTAINERS" ]; then
+          if restart_original_containers; then
+            echo "Previously running application containers are ready."
+          else
+            echo "Previous database is restored, but readiness of the previous application containers was not confirmed." >&2
+          fi
         fi
       fi
     fi
@@ -199,7 +211,7 @@ fi
 
 # Preserve the existing PostgreSQL container and pin all database operations to it.
 compose up -d --no-recreate "$POSTGRES_SERVICE" >/dev/null
-wait_for_service "$POSTGRES_SERVICE"
+wait_for_ready "$POSTGRES_SERVICE"
 POSTGRES_CID=$(container_id "$POSTGRES_SERVICE")
 [ -n "$POSTGRES_CID" ] || fail "Unable to locate the PostgreSQL container."
 lock_dir="/tmp/trackmate_restore_${DB_NAME}.lock"
@@ -272,21 +284,21 @@ MIGRATION_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$migration_image")
 # Remember only services that were running. Unknown lifecycle states block cutover.
 for service in "$API_SERVICE" "$WORKER_SERVICE"; do
   instances=$(compose ps --all -q "$service")
-  was_running=0
   for cid in $instances; do
+    [ "${#cid}" -eq 64 ] || fail "Could not identify the existing container for '$service'."
+    case "$cid" in *[!0-9a-f]*) fail "Could not identify the existing container for '$service'." ;; esac
     state=$(docker inspect --format '{{.State.Status}}' "$cid")
     case "$state" in
-      running) was_running=1 ;;
+      running) RUNNING_CONTAINERS="$RUNNING_CONTAINERS $cid" ;;
       created|exited|dead) ;;
       *) fail "Cannot restore while service '$service' has container state '$state'." ;;
     esac
   done
-  if [ "$was_running" -eq 1 ]; then WAS_RUNNING="$WAS_RUNNING $service"; fi
 done
 [ "$(container_id "$POSTGRES_SERVICE")" = "$POSTGRES_CID" ] || fail "PostgreSQL container changed before cutover."
 [ "$(database_oid "$DB_NAME")" = "$PREVIOUS_OID" ] || fail "Target database changed before cutover."
 STOP_ATTEMPTED=1
-compose stop "$API_SERVICE" "$WORKER_SERVICE" >/dev/null
+compose stop "$API_SERVICE" "$WORKER_SERVICE" >/dev/null || exit "$?"
 [ "$(container_id "$POSTGRES_SERVICE")" = "$POSTGRES_CID" ] || fail "PostgreSQL container changed during cutover."
 rename_previous=""
 if [ -n "$PREVIOUS_OID" ]; then
@@ -314,6 +326,6 @@ migrated=$(sql "$DB_NAME" "SELECT current_database() = '$DB_NAME' AND coalesce((
 echo "Starting application services."
 START_ATTEMPTED=1
 compose up -d --no-deps --no-recreate "$API_SERVICE" "$WORKER_SERVICE" >/dev/null
-wait_for_service "$API_SERVICE"
-wait_for_service "$WORKER_SERVICE"
+wait_for_ready "$API_SERVICE"
+wait_for_ready "$WORKER_SERVICE"
 echo "Restore complete."
