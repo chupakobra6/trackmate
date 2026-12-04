@@ -315,16 +315,16 @@ go test ./...
 make fixtures
 ```
 
-Trackmate scenarios live in `e2e/telegram/scenarios`. Render the templates as
-described in [../e2e/telegram/README.md](../e2e/telegram/README.md), then run
-the current suite against a disposable forum group.
+Trackmate scenarios live in `e2e/telegram/scenarios`. Подготовь комплект для
+тестовой форумной группы по [инструкции E2E](../e2e/telegram/README.md#рендер-темплейтов).
+Используй путь `E2E_SCENARIOS` из успешного рендера в этой же оболочке.
 
 After a run, clean visible test messages while keeping topics and pinned
 intro/control messages:
 
 ```bash
 CHAT="$TRACKMATE_CHAT" go run ./cmd/tg-e2e-tool run-scenario \
-  /Users/igor/projects/trackmate/tmp/e2e-rendered/99-cleanup-visible-messages.jsonl
+  "$E2E_SCENARIOS/99-cleanup-visible-messages.jsonl"
 ```
 
 For deterministic progress and alert checks, use the local-only control API:

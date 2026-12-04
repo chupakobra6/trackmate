@@ -65,47 +65,41 @@ cd /Users/igor/projects/telegram-bot-e2e-test-tool
 make chats CHAT_GROUPS=1 CHAT_FILTER=TrackMate CHAT_TOPICS=1 CHAT_ADMINS=1
 ```
 
-Нужны значения:
+У четырёх основных тем должны быть разные ID. Нужны значения:
 
 - `target=` -> `TRACKMATE_CHAT`;
 - `topic_id=` для `Сегодня` -> `TODAY_THREAD_ID`;
 - `topic_id=` для `Рутины` -> `ROUTINE_THREAD_ID`;
 - `topic_id=` для `Цели` -> `GOALS_THREAD_ID`;
 - `topic_id=` для `Прогресс` -> `PROGRESS_THREAD_ID`;
-- `WRONG_THREAD_ID` можно поставить равным `PROGRESS_THREAD_ID` для проверки
-  wrong-topic pending input. Черновики в разных темах изолированы: сообщение в
-  чужой теме не закрывает и не сбрасывает текущий ввод.
+- `WRONG_THREAD_ID` – необязательный ID темы, отличной от `Сегодня`. По умолчанию
+  используется `PROGRESS_THREAD_ID`. Черновики в разных темах изолированы:
+  сообщение в чужой теме не закрывает и не сбрасывает текущий ввод.
 
 ## Рендер Темплейтов
 
 ```bash
-export TRACKMATE_CHAT='3871708263'
+cd /Users/igor/projects/trackmate
+# Подставь значения своего тестового чата вместо примера.
+export TRACKMATE_CHAT='1000000001'
 export TODAY_THREAD_ID='10'
 export ROUTINE_THREAD_ID='11'
 export GOALS_THREAD_ID='12'
 export PROGRESS_THREAD_ID='13'
-export WRONG_THREAD_ID="$PROGRESS_THREAD_ID"
-
-mkdir -p tmp/e2e-rendered
-for src in e2e/telegram/scenarios/*.jsonl.tmpl; do
-  dst="tmp/e2e-rendered/$(basename "${src%.tmpl}")"
-  sed \
-    -e "s/{{CHAT}}/$TRACKMATE_CHAT/g" \
-    -e "s/{{TODAY_THREAD_ID}}/$TODAY_THREAD_ID/g" \
-    -e "s/{{ROUTINE_THREAD_ID}}/$ROUTINE_THREAD_ID/g" \
-    -e "s/{{GOALS_THREAD_ID}}/$GOALS_THREAD_ID/g" \
-    -e "s/{{PROGRESS_THREAD_ID}}/$PROGRESS_THREAD_ID/g" \
-    -e "s/{{WRONG_THREAD_ID}}/$WRONG_THREAD_ID/g" \
-    "$src" > "$dst"
-done
+E2E_SCENARIOS=$(make -s e2e-render) || exit 1
 ```
 
-Запуск одного сценария:
+Команда проверяет числовые ID и выводит путь к новому комплекту под `tmp/`
+после успешной подстановки. При смене чата или тем подготовь комплект заново.
+Для подготовки достаточно файлов проекта и ID. Для запуска нужен настроенный
+тестовый профиль runner.
+
+Запуск одного сценария из полученного комплекта:
 
 ```bash
 cd /Users/igor/projects/telegram-bot-e2e-test-tool
 CHAT="$TRACKMATE_CHAT" go run ./cmd/tg-e2e-tool run-scenario \
-  /Users/igor/projects/trackmate/tmp/e2e-rendered/02-today-create-task.jsonl
+  "$E2E_SCENARIOS/02-today-create-task.jsonl"
 ```
 
 `00-setup-smoke.jsonl` не темплейтится и запускается напрямую с `CHAT`.
@@ -131,7 +125,7 @@ CHAT="$TRACKMATE_CHAT" go run ./cmd/tg-e2e-tool run-scenario \
 ```bash
 cd /Users/igor/projects/telegram-bot-e2e-test-tool
 CHAT="$TRACKMATE_CHAT" go run ./cmd/tg-e2e-tool run-scenario \
-  /Users/igor/projects/trackmate/tmp/e2e-rendered/99-cleanup-visible-messages.jsonl
+  "$E2E_SCENARIOS/99-cleanup-visible-messages.jsonl"
 ```
 
 Очистка не удаляет темы, служебные сообщения Telegram, стартовое сообщение темы и закрепленное

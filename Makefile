@@ -5,7 +5,7 @@ LOCAL_COMPOSE := COMPOSE_FILE=$(LOCAL_COMPOSE_FILES) docker compose
 LOCAL_UP := $(LOCAL_COMPOSE) up --build --wait --wait-timeout 60
 GO_PACKAGES := ./cmd/... ./internal/...
 
-.PHONY: help setup tidy fmt fmt-check lint vet test check migrate api worker dev docker-up docker-cache-prune docker-reset docker-db-backup docker-db-backup-stop docker-db-restore clean down logs logs-all logs-db
+.PHONY: help setup tidy fmt fmt-check lint vet test check migrate api worker e2e-render dev docker-up docker-cache-prune docker-reset docker-db-backup docker-db-backup-stop docker-db-restore clean down logs logs-all logs-db
 
 help:
 	@printf "Available commands:\n"
@@ -17,6 +17,7 @@ help:
 	@printf "  make migrate            # apply Go goose migrations\n"
 	@printf "  make api                # run Go Telegram poller locally\n"
 	@printf "  make worker             # run Go worker locally\n"
+	@printf "  make e2e-render         # подготовить сценарии Trackmate для заданного чата\n"
 	@printf "  make docker-up          # собрать локальный Docker-стек и дождаться готовности\n"
 	@printf "  make docker-cache-prune # cap unused local BuildKit cache at 2 GB\n"
 	@printf "  make docker-reset       # remove local Docker DB volume and restart stack\n"
@@ -67,6 +68,9 @@ api:
 
 worker:
 	go run ./cmd/trackmate-worker
+
+e2e-render:
+	@sh scripts/render_telegram_e2e.sh
 
 dev: docker-up
 
