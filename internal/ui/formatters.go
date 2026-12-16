@@ -507,6 +507,8 @@ func routineCheckinPartialItems(checkin postgres.RoutineCheckin) ([]postgres.Rou
 		case domain.RoutineItemDone:
 		case domain.RoutineItemPartial:
 			partialItems = append(partialItems, item)
+		case domain.RoutineItemFailed:
+			return nil, false
 		default:
 			return nil, false
 		}
@@ -526,21 +528,23 @@ func routineDateLabel(date time.Time) string {
 	return fmt.Sprintf("%s, %d %s", weekday, date.Day(), month)
 }
 
-func FormatProgressEvent(event postgres.ProgressEvent) string {
+func FormatProgressEvent(event postgres.ProgressEvent) (string, error) {
 	payload := event.Payload
 	person := profileLinkLabel(payload)
 	switch event.EventType {
 	case domain.ProgressDailyTaskClosed:
 		taskLabel := messages.Text("progress.daily.task_link")
 		task := payloadLink(payload, "task_link", taskLabel)
-		action := dailyTaskClosedAction(payloadString(payload, "status"), payloadString(payload, "report_link"))
-		title := dailyTaskClosedTitle(payloadString(payload, "status"), person, action)
+		title, err := closedProgressTitle("progress.daily", payload, person)
+		if err != nil {
+			return "", err
+		}
 		title = strings.Replace(title, taskLabel, task, 1)
 		return renderPreview(
 			fixedHTML(title+"\n\n"+messages.Text("daily.card.plan")+"\n"),
 			previewHTML(renderTaskSectionHTML(payloadString(payload, "task_html")), messages.Text("preview.plan"), payloadString(payload, "task_source_link")),
 			fixedHTML("\n\n"+messages.Text("daily.card.report")+"\n"),
-			previewHTML(renderSectionHTML(payloadString(payload, "report_html")), messages.Text("preview.report"), payloadString(payload, "report_link")))
+			previewHTML(renderSectionHTML(payloadString(payload, "report_html")), messages.Text("preview.report"), payloadString(payload, "report_link"))), nil
 	case domain.ProgressDailyTaskAutoFail:
 		task := payloadLink(payload, "task_link", messages.Text("progress.daily.task_link"))
 		parts := []messagePart{
@@ -550,18 +554,21 @@ func FormatProgressEvent(event postgres.ProgressEvent) string {
 		if report := payloadString(payload, "report_html"); report != "" {
 			parts = append(parts, fixedHTML("\n\n"+messages.Text("daily.card.report")+"\n"), previewHTML(renderSectionHTML(report), messages.Text("preview.report"), payloadString(payload, "report_link")))
 		}
-		return renderPreview(parts...)
+		return renderPreview(parts...), nil
 	case domain.ProgressDailySummaryClosed:
-		action := dailySummaryClosedAction(payloadString(payload, "status"), payloadString(payload, "report_link"))
-		return renderPreview(fixedHTML(dailySummaryClosedProgressTitle(payloadString(payload, "status"), person, action)+"\n\n"+messages.Text("daily.summary.body")+"\n"), previewHTML(renderSectionHTML(payloadString(payload, "report_html")), messages.Text("preview.report"), payloadString(payload, "report_link")))
+		title, err := closedProgressTitle("progress.summary", payload, person)
+		if err != nil {
+			return "", err
+		}
+		return renderPreview(fixedHTML(title+"\n\n"+messages.Text("daily.summary.body")+"\n"), previewHTML(renderSectionHTML(payloadString(payload, "report_html")), messages.Text("preview.report"), payloadString(payload, "report_link"))), nil
 	case domain.ProgressDailySummaryAutoFail:
-		return messages.Format("progress.summary.auto_failed", "person", person)
+		return messages.Format("progress.summary.auto_failed", "person", person), nil
 	case domain.ProgressCustomUpdate:
-		return formatCustomProgressUpdate(payload)
+		return formatCustomProgressUpdate(payload), nil
 	case domain.ProgressSystemAlert:
-		return formatSystemProgressAlert(payload)
+		return formatSystemProgressAlert(payload), nil
 	default:
-		return messages.Text("progress.system") + "\n\n" + fmt.Sprint(payload)
+		return "", fmt.Errorf("unknown progress event type")
 	}
 }
 
@@ -643,21 +650,6 @@ func appendNotice(lines []string, notice string) string {
 	return strings.Join(lines, "\n")
 }
 
-func dailyTaskCardEmoji(status domain.DailyTaskStatus) string {
-	switch status {
-	case domain.DailyTaskDone:
-		return "✅"
-	case domain.DailyTaskPartial:
-		return "🔸"
-	case domain.DailyTaskFailed:
-		return "❌"
-	case domain.DailyTaskAwaitingReport:
-		return "🏁"
-	default:
-		return "🎯"
-	}
-}
-
 func dailyTaskCardTitle(status domain.DailyTaskStatus, displayName string, username string, userID int64) string {
 	person := userLinkLabel(displayName, username, userID)
 	switch status {
@@ -667,9 +659,15 @@ func dailyTaskCardTitle(status domain.DailyTaskStatus, displayName string, usern
 		return messages.Format("daily.card.closed.partial", "person", person)
 	case domain.DailyTaskFailed:
 		return messages.Format("daily.card.closed.failed", "person", person)
-	default:
+	case domain.DailyTaskActive, domain.DailyTaskAwaitingReport:
+		emoji := "🎯"
+		if status == domain.DailyTaskAwaitingReport {
+			emoji = "🏁"
+		}
 		person := userLinkLabelCase(displayName, username, userID, participantNameGenitive)
-		return messages.Format("daily.card.title", "emoji", dailyTaskCardEmoji(status), "person", person)
+		return messages.Format("daily.card.title", "emoji", emoji, "person", person)
+	default:
+		return person
 	}
 }
 
@@ -684,8 +682,10 @@ func dailySummaryCardTitle(task postgres.DailyTask, person string) string {
 			return messages.Format("daily.summary.closed.missed", "person", person)
 		}
 		return messages.Format("daily.summary.closed.failed", "person", person)
-	default:
+	case domain.DailyTaskActive, domain.DailyTaskAwaitingReport:
 		return messages.Format("daily.summary.card.title", "person", person)
+	default:
+		return person
 	}
 }
 
@@ -753,59 +753,20 @@ func routineSeriesDaysLabel(count int) string {
 	return fmt.Sprintf("%d дней", count)
 }
 
-func dailyTaskClosedTitle(status string, person string, action string) string {
+func closedProgressTitle(prefix string, payload map[string]any, person string) (string, error) {
+	status := domain.DailyTaskStatus(payloadString(payload, "status"))
 	switch status {
-	case "done":
-		return messages.Format("progress.daily.closed.done", "person", person, "action", action)
-	case "partial":
-		return messages.Format("progress.daily.closed.partial", "person", person, "action", action)
-	case "failed":
-		return messages.Format("progress.daily.closed.failed", "person", person, "action", action)
+	case domain.DailyTaskDone, domain.DailyTaskPartial, domain.DailyTaskFailed:
+		action := messages.Text(prefix + ".action." + string(status))
+		if link := payloadString(payload, "report_link"); link != "" {
+			action = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(link), action)
+		}
+		return messages.Format(prefix+".closed."+string(status), "person", person, "action", action), nil
+	case domain.DailyTaskActive, domain.DailyTaskAwaitingReport:
+		return "", fmt.Errorf("open status in closed progress event")
 	default:
-		return messages.Format("progress.daily.closed.default", "person", person, "action", action)
+		return "", fmt.Errorf("invalid daily status in closed progress event")
 	}
-}
-
-func dailyTaskClosedAction(status string, reportLink string) string {
-	label := messages.Text("progress.daily.action.done")
-	switch status {
-	case "partial":
-		label = messages.Text("progress.daily.action.partial")
-	case "failed":
-		label = messages.Text("progress.daily.action.failed")
-	}
-	if reportLink == "" {
-		return label
-	}
-	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(reportLink), label)
-}
-
-func dailySummaryClosedProgressTitle(status string, person string, action string) string {
-	switch status {
-	case "done":
-		return messages.Format("progress.summary.closed.done", "person", person, "action", action)
-	case "partial":
-		return messages.Format("progress.summary.closed.partial", "person", person, "action", action)
-	case "failed":
-		return messages.Format("progress.summary.closed.failed", "person", person, "action", action)
-	default:
-		return messages.Format("progress.summary.closed.done", "person", person, "action", action)
-	}
-}
-
-func dailySummaryClosedAction(status string, reportLink string) string {
-	key := "progress.summary.action.done"
-	switch status {
-	case "partial":
-		key = "progress.summary.action.partial"
-	case "failed":
-		key = "progress.summary.action.failed"
-	}
-	label := messages.Text(key)
-	if reportLink == "" {
-		return label
-	}
-	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(reportLink), label)
 }
 
 func personLabel(username string, displayName string) string {

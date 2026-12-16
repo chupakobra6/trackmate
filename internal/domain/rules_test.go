@@ -436,3 +436,13 @@ func TestGoalDatesKeepDatabaseCalendarDayInNegativeTimezone(t *testing.T) {
 		t.Fatalf("days=%d want=1", days)
 	}
 }
+
+func TestDailyTaskTerminalAndInvalidTransitions(t *testing.T) {
+	date := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, status := range []DailyTaskStatus{DailyTaskDone, DailyTaskPartial, DailyTaskFailed, "", "future"} {
+		got, err := NextDailyTaskTransition(date, "UTC", status, date.Add(48*time.Hour))
+		if got != (DailyTaskTransition{}) || (err == nil) != status.IsFinalReport() {
+			t.Errorf("status %q: transition %+v, err %v", status, got, err)
+		}
+	}
+}

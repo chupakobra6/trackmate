@@ -72,7 +72,7 @@ make worker
 Run `make help` for the maintained command list.
 
 ```bash
-make check               # lint, vet, and tests
+make check               # lint, vet, exhaustive, and tests
 make logs                # follow api, worker, and migrate logs
 ```
 

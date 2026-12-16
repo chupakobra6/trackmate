@@ -131,10 +131,15 @@ func (s *Service) handleEditedMessage(ctx context.Context, message telegram.Mess
 		if event.PublishedMessageID == nil {
 			continue
 		}
+		text, err := ui.FormatProgressEvent(event)
+		if err != nil {
+			slog.ErrorContext(ctx, "skipping invalid progress edit", "event_id", event.ID, "error", err)
+			continue
+		}
 		if err := s.editMessageOrQueueProgressAlert(ctx, workspace, telegram.EditMessageTextRequest{
 			ChatID:    message.Chat.ID,
 			MessageID: *event.PublishedMessageID,
-			Text:      ui.FormatProgressEvent(event),
+			Text:      text,
 		}, messages.Text("progress.edit_failed.target_progress_message"), 0); err != nil {
 			return err
 		}
@@ -155,6 +160,8 @@ func (s *Service) handleCallback(ctx context.Context, callback telegram.Callback
 		return answer, err
 	}
 	switch parsed.Kind {
+	case domain.CallbackUnknown:
+		return staleCallbackAnswer(), nil
 	case domain.CallbackSetupCheck:
 		return CallbackAnswer{}, s.upsertSetupMessage(ctx, callback.Message.Chat.ID, callback.Message.Chat.Title, callback.Message, "")
 	case domain.CallbackSetupStart:
@@ -547,10 +554,15 @@ func (s *Service) consumeDailyReport(ctx context.Context, workspace postgres.Wor
 		if event.PublishedMessageID == nil {
 			continue
 		}
+		text, err := ui.FormatProgressEvent(event)
+		if err != nil {
+			slog.ErrorContext(ctx, "skipping invalid progress edit", "event_id", event.ID, "error", err)
+			continue
+		}
 		if err := s.editMessageOrQueueProgressAlert(ctx, workspace, telegram.EditMessageTextRequest{
 			ChatID:    message.Chat.ID,
 			MessageID: *event.PublishedMessageID,
-			Text:      ui.FormatProgressEvent(event),
+			Text:      text,
 		}, messages.Text("progress.edit_failed.target_progress_message"), 0); err != nil {
 			return err
 		}
@@ -653,7 +665,7 @@ func (s *Service) handleTaskStatus(ctx context.Context, callback telegram.Callba
 			if err != nil {
 				return err
 			}
-			nudge, err := s.goalNudge(ctx, q, workspace, participant, fmt.Sprintf("task_status:%d:%s", task.ID, status), string(status))
+			nudge, err := s.goalNudge(ctx, q, workspace, participant, fmt.Sprintf("task_status:%d:%s", task.ID, status), status)
 			if err != nil {
 				return err
 			}

@@ -112,6 +112,8 @@ func RoutineScore(status RoutineItemStatus) float64 {
 		return 1
 	case RoutineItemPartial:
 		return 0.5
+	case RoutineItemFailed:
+		return 0
 	default:
 		return 0
 	}
@@ -379,14 +381,18 @@ func NextDailyTaskTransition(taskDate time.Time, workspaceTimezone string, curre
 	nextDay := time.Date(year, month, day+1, 0, 0, 0, 0, location)
 	noon := time.Date(year, month, day+1, 12, 0, 0, 0, location)
 
-	if currentStatus == DailyTaskActive && !localNow.Before(noon) {
-		return DailyTaskTransition{NewStatus: DailyTaskFailed, ShouldEmitAutoFail: true}, nil
-	}
-	if currentStatus == DailyTaskActive && !localNow.Before(nextDay) {
-		return DailyTaskTransition{NewStatus: DailyTaskAwaitingReport, ShouldEmitAwaitingReport: true}, nil
-	}
-	if currentStatus == DailyTaskAwaitingReport && !localNow.Before(noon) {
-		return DailyTaskTransition{NewStatus: DailyTaskFailed, ShouldEmitAutoFail: true}, nil
+	switch currentStatus {
+	case DailyTaskActive, DailyTaskAwaitingReport:
+		if !localNow.Before(noon) {
+			return DailyTaskTransition{NewStatus: DailyTaskFailed, ShouldEmitAutoFail: true}, nil
+		}
+		if currentStatus == DailyTaskActive && !localNow.Before(nextDay) {
+			return DailyTaskTransition{NewStatus: DailyTaskAwaitingReport, ShouldEmitAwaitingReport: true}, nil
+		}
+	case DailyTaskDone, DailyTaskPartial, DailyTaskFailed:
+		return DailyTaskTransition{}, nil
+	default:
+		return DailyTaskTransition{}, fmt.Errorf("unknown daily task status %q", currentStatus)
 	}
 	return DailyTaskTransition{}, nil
 }

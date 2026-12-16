@@ -1386,3 +1386,34 @@ func (f *fakeTelegram) wasDeleted(messageID int64) bool {
 	}
 	return false
 }
+
+func TestInvalidClosedProgressDoesNotBlockNextEvent(t *testing.T) {
+	store, _ := testsupport.OpenMigratedStore(t)
+	ctx := context.Background()
+	q := store.Queries()
+	workspace, err := q.GetOrCreateWorkspace(ctx, -1001234567890, "Group", "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpsertTopicBinding(ctx, workspace.ID, domain.TopicProgress, 11, "Progress"); err != nil {
+		t.Fatal(err)
+	}
+	invalid, err := q.CreateProgressEvent(ctx, workspace.ID, domain.ProgressDailySummaryClosed, map[string]any{"status": "future"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CreateProgressEvent(ctx, workspace.ID, domain.ProgressDailyTaskClosed, map[string]any{"status": "failed"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeTelegram()
+	if err := appprogress.PublishPending(ctx, store, fake); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.sent) != 1 || !fake.hasSentToThread(11, "не выполнил") {
+		t.Fatalf("unexpected messages: %+v", fake.sent)
+	}
+	var failed bool
+	if err := store.Pool().QueryRow(ctx, `SELECT publish_status = 'failed' AND publish_started_at IS NULL AND published_message_id IS NULL FROM progress_events WHERE id=$1`, invalid.ID).Scan(&failed); err != nil || !failed {
+		t.Fatalf("invalid event not isolated: failed=%v err=%v", failed, err)
+	}
+}

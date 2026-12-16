@@ -331,6 +331,6 @@ func (s *Service) handleGoalFinalComplete(ctx context.Context, callback telegram
 	return answer, nil
 }
 
-func (s *Service) goalNudge(ctx context.Context, q *postgres.Queries, workspace postgres.Workspace, participant postgres.Participant, seed string, status string) (string, error) {
+func (s *Service) goalNudge(ctx context.Context, q *postgres.Queries, workspace postgres.Workspace, participant postgres.Participant, seed string, status domain.DailyTaskStatus) (string, error) {
 	return appgoals.MaybeNudge(ctx, q, workspace, participant, seed, status, time.Now().UTC())
 }

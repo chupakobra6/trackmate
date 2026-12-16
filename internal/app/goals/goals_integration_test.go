@@ -36,7 +36,7 @@ func TestMaybeNudgeUsesActiveGoalsAndThreeDayCooldown(t *testing.T) {
 
 	firstSeed := nudgeSeed(t, participant.ID, period.Key, "first")
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
-	text, err := appgoals.MaybeNudge(ctx, q, workspace, participant, firstSeed, string(domain.DailyTaskDone), now)
+	text, err := appgoals.MaybeNudge(ctx, q, workspace, participant, firstSeed, domain.DailyTaskDone, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestMaybeNudgeUsesActiveGoalsAndThreeDayCooldown(t *testing.T) {
 	}
 
 	secondSeed := nudgeSeed(t, participant.ID, period.Key, "second")
-	text, err = appgoals.MaybeNudge(ctx, q, workspace, participant, secondSeed, string(domain.DailyTaskFailed), now.Add(24*time.Hour))
+	text, err = appgoals.MaybeNudge(ctx, q, workspace, participant, secondSeed, domain.DailyTaskFailed, now.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestMaybeNudgeUsesActiveGoalsAndThreeDayCooldown(t *testing.T) {
 	}
 
 	thirdSeed := nudgeSeed(t, participant.ID, period.Key, "third")
-	text, err = appgoals.MaybeNudge(ctx, q, workspace, participant, thirdSeed, string(domain.DailyTaskFailed), now.Add(73*time.Hour))
+	text, err = appgoals.MaybeNudge(ctx, q, workspace, participant, thirdSeed, domain.DailyTaskFailed, now.Add(73*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

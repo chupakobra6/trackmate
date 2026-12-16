@@ -23,7 +23,7 @@ func TestFormatProgressEventDailyTaskClosed(t *testing.T) {
 			"report_link":  "https://t.me/c/1/301?thread=10",
 		},
 	}
-	got := FormatProgressEvent(event)
+	got := mustFormatProgressEvent(t, event)
 	for _, part := range []string{
 		`<a href="tg://user?id=42">Игорь</a>`,
 		`<a href="https://t.me/c/1/301?thread=10">выполнил</a> <a href="https://t.me/c/1/300?thread=10">задачу дня</a>`,
@@ -55,7 +55,7 @@ func TestFormatProgressEventDailyTaskAutoFailedDoesNotLinkTaskText(t *testing.T)
 			"task_link":    "https://t.me/c/1/300?thread=10",
 		},
 	}
-	got := FormatProgressEvent(event)
+	got := mustFormatProgressEvent(t, event)
 	if !strings.Contains(got, `<a href="https://t.me/c/1/300?thread=10">задачу дня</a>`) {
 		t.Fatalf("formatted auto-fail event should link the task label: %s", got)
 	}
@@ -78,7 +78,7 @@ func TestFormatProgressEventDailyTaskPartialUsesActionPhrase(t *testing.T) {
 			"report_link":  "https://t.me/c/1/301?thread=10",
 		},
 	}
-	got := FormatProgressEvent(event)
+	got := mustFormatProgressEvent(t, event)
 	if !strings.Contains(got, `частично выполнил</a> <a href="https://t.me/c/1/300?thread=10">задачу дня</a>`) {
 		t.Fatalf("formatted partial task event should use action phrase: %s", got)
 	}
@@ -145,7 +145,7 @@ func TestFormatProgressEventDailySummaryUsesMediumWording(t *testing.T) {
 			"report_link":  "https://t.me/c/1/301?thread=10",
 		},
 	}
-	got := FormatProgressEvent(event)
+	got := mustFormatProgressEvent(t, event)
 	for _, part := range []string{
 		`🔸 <b><a href="tg://user?id=42">Игорь</a> <a href="https://t.me/c/1/301?thread=10">подвёл итог среднего дня</a></b>`,
 		"<b>Итог:</b>",
@@ -273,7 +273,7 @@ func TestFormatProgressEventCustomUpdate(t *testing.T) {
 			},
 		},
 	}
-	got := FormatProgressEvent(event)
+	got := mustFormatProgressEvent(t, event)
 	for _, part := range []string{"Встречайте: Trackmate 1.0 на Go", "новый движок", "сохранили задачи", "сохранили задачи, итоги", "удалили старые материалы"} {
 		if !strings.Contains(got, part) {
 			t.Fatalf("formatted custom update missing %q: %s", part, got)
@@ -536,5 +536,24 @@ func TestPersonalDailyAlertCopyForEgor(t *testing.T) {
 	defaultAlert := AlertText(domain.AlertDayClosedPendingReport, "Игорь", "igor", 42, "daily-alert:3:day_closed_pending_report")
 	if strings.Contains(defaultAlert, "Егор") || !strings.Contains(defaultAlert, "День закончился") {
 		t.Fatalf("default daily alert changed unexpectedly: %s", defaultAlert)
+	}
+}
+
+func mustFormatProgressEvent(t *testing.T, event postgres.ProgressEvent) string {
+	t.Helper()
+	text, err := FormatProgressEvent(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+func TestInvalidProgressEventDoesNotRenderSuccess(t *testing.T) {
+	for _, kind := range []domain.ProgressEventType{domain.ProgressDailySummaryClosed, domain.ProgressDailyTaskClosed, "future"} {
+		for _, payload := range []map[string]any{nil, {"status": "active"}, {"status": "awaiting_report"}, {"status": "future"}, {"status": 1}} {
+			if text, err := FormatProgressEvent(postgres.ProgressEvent{EventType: kind, Payload: payload}); err == nil || text != "" {
+				t.Errorf("%s %v returned %q, %v", kind, payload, text, err)
+			}
+		}
 	}
 }

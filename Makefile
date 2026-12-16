@@ -13,7 +13,7 @@ help:
 	@printf "  make test               # Go tests, including PostgreSQL with TRACKMATE_TEST_DATABASE_URL\n"
 	@printf "  make lint               # fail on gofmt drift under cmd/ and internal/\n"
 	@printf "  make vet                # Go vet under cmd/ and internal/\n"
-	@printf "  make check              # lint, vet, and test\n"
+	@printf "  make check              # lint, vet, exhaustive, and test\n"
 	@printf "  make migrate            # apply Go goose migrations\n"
 	@printf "  make api                # run Go Telegram poller locally\n"
 	@printf "  make worker             # run Go worker locally\n"
@@ -59,6 +59,7 @@ test:
 	fi
 
 check: lint vet test
+	go tool exhaustive $(GO_PACKAGES)
 
 migrate:
 	go run ./cmd/migrate

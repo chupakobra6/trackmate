@@ -2,6 +2,7 @@ package today
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/igor/trackmate/internal/domain"
@@ -23,6 +24,12 @@ func RunDailyTaskTransitions(ctx context.Context, q *postgres.Queries, nowUTC ti
 			return err
 		}
 		switch transition.NewStatus {
+		case "":
+			continue
+		case domain.DailyTaskActive, domain.DailyTaskDone, domain.DailyTaskPartial:
+			return fmt.Errorf("unexpected automatic transition to %q for task %d", transition.NewStatus, task.ID)
+		default:
+			return fmt.Errorf("unknown automatic transition to %q for task %d", transition.NewStatus, task.ID)
 		case domain.DailyTaskAwaitingReport:
 			if err := q.UpdateTaskAwaitingReport(ctx, task.ID, nowUTC); err != nil {
 				return err

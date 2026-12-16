@@ -19,7 +19,7 @@ var errWeeklyReviewDeferred = errors.New("weekly review delivery deferred")
 
 var errWeeklyReviewNoLongerOpen = errors.New("weekly goal review is no longer open")
 
-func MaybeNudge(ctx context.Context, q *postgres.Queries, workspace postgres.Workspace, participant postgres.Participant, seed string, status string, nowFallback time.Time) (string, error) {
+func MaybeNudge(ctx context.Context, q *postgres.Queries, workspace postgres.Workspace, participant postgres.Participant, seed string, status domain.DailyTaskStatus, nowFallback time.Time) (string, error) {
 	if participant.ID == 0 {
 		return "", nil
 	}
@@ -45,17 +45,21 @@ func MaybeNudge(ctx context.Context, q *postgres.Queries, workspace postgres.Wor
 	if !domain.ShouldShowGoalNudge(fmt.Sprintf("%s:%d:%s", seed, participant.ID, period.Key)) {
 		return "", nil
 	}
+	var key string
+	switch status {
+	case domain.DailyTaskFailed:
+		key = "goal.nudge.failed"
+	case domain.DailyTaskDone, domain.DailyTaskPartial:
+		key = "goal.nudge.done"
+	case "", domain.DailyTaskActive, domain.DailyTaskAwaitingReport:
+		key = "goal.nudge.task"
+	default:
+		return "", fmt.Errorf("unknown daily task status %q", status)
+	}
 	if err := q.MarkGoalNudgeShown(ctx, workspace.ID, participant.ID, now); err != nil {
 		return "", err
 	}
-	switch status {
-	case string(domain.DailyTaskFailed):
-		return messages.Text("goal.nudge.failed"), nil
-	case string(domain.DailyTaskDone), string(domain.DailyTaskPartial):
-		return messages.Text("goal.nudge.done"), nil
-	default:
-		return messages.Text("goal.nudge.task"), nil
-	}
+	return messages.Text(key), nil
 }
 
 func DispatchWeeklyReviews(ctx context.Context, store *postgres.Store, tg telegram.API, nowUTC time.Time) error {
@@ -155,8 +159,10 @@ func advanceWeeklyReview(ctx context.Context, store *postgres.Store, tg telegram
 			closeWeeklyReviewPrompt(ctx, tg, item.Workspace.ChatID, *review.PromptMessageID, promptSentAt, nowUTC)
 		}
 		return nil
-	default:
+	case domain.GoalWeeklyReviewNoAction:
 		return nil
+	default:
+		return fmt.Errorf("unknown weekly review action %q", action)
 	}
 }
 

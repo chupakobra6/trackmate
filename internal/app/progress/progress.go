@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/igor/trackmate/internal/app/delivery"
@@ -40,11 +41,19 @@ func PublishPending(ctx context.Context, store *postgres.Store, tg telegram.API)
 			_ = store.Queries().MarkProgressEventFailed(ctx, event.ID)
 			continue
 		}
+		text, err := ui.FormatProgressEvent(event)
+		if err != nil {
+			slog.ErrorContext(ctx, "invalid progress event", "event_id", event.ID, "error", err)
+			if err := store.Queries().MarkProgressEventFailed(ctx, event.ID); err != nil {
+				return err
+			}
+			continue
+		}
 		disablePreview := true
 		message, err := tg.SendMessage(ctx, telegram.SilentMessage(telegram.SendMessageRequest{
 			ChatID:                workspace.ChatID,
 			MessageThreadID:       progressTopic.ThreadID,
-			Text:                  ui.FormatProgressEvent(event),
+			Text:                  text,
 			DisableWebPagePreview: &disablePreview,
 		}))
 		if err != nil {

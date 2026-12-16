@@ -50,8 +50,8 @@ func TestDailyCardsAndProgressPreviewPreserveStatusAndSources(t *testing.T) {
 	payload := map[string]any{"user_id": int64(42), "display_name": "Игорь", "status": "done", "task_html": plan, "report_html": report, "task_link": "https://t.me/c/1234567890/100?thread=10", "task_source_link": "https://t.me/c/1234567890/201?thread=10", "report_link": "https://t.me/c/1234567890/301?thread=10"}
 	cases := map[string]string{
 		"card":                 FormatDailyTaskCard(task, "Игорь", "igor", "Подсказка", -1001234567890),
-		"closed_progress":      FormatProgressEvent(postgres.ProgressEvent{EventType: domain.ProgressDailyTaskClosed, Payload: payload}),
-		"auto_failed_progress": FormatProgressEvent(postgres.ProgressEvent{EventType: domain.ProgressDailyTaskAutoFail, Payload: payload}),
+		"closed_progress":      mustFormatProgressEvent(t, postgres.ProgressEvent{EventType: domain.ProgressDailyTaskClosed, Payload: payload}),
+		"auto_failed_progress": mustFormatProgressEvent(t, postgres.ProgressEvent{EventType: domain.ProgressDailyTaskAutoFail, Payload: payload}),
 	}
 	for name, got := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -73,7 +73,7 @@ func TestDailyCardsAndProgressPreviewPreserveStatusAndSources(t *testing.T) {
 		t.Fatal("source text changed")
 	}
 	task.Kind = domain.DailyEntrySummary
-	for _, got := range []string{FormatDailyTaskCard(task, "Игорь", "igor", "", -1001234567890), FormatProgressEvent(postgres.ProgressEvent{EventType: domain.ProgressDailySummaryClosed, Payload: payload})} {
+	for _, got := range []string{FormatDailyTaskCard(task, "Игорь", "igor", "", -1001234567890), mustFormatProgressEvent(t, postgres.ProgressEvent{EventType: domain.ProgressDailySummaryClosed, Payload: payload})} {
 		assertTelegramHTML(t, got)
 		if !strings.Contains(got, `<a href="https://t.me/c/1234567890/301?thread=10">Результат</a>`) {
 			t.Fatal("summary source lost")

@@ -17,6 +17,8 @@ func (s *Service) authorizeCallback(ctx context.Context, callback telegram.Callb
 	}
 
 	switch parsed.Kind {
+	case domain.CallbackUnknown:
+		return staleCallbackAnswer(), false, nil
 	case domain.CallbackSetupCheck,
 		domain.CallbackTodayAdd,
 		domain.CallbackRoutineConfigure,
