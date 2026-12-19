@@ -38,6 +38,8 @@ services:
 
   api:
     build: .
+    mem_limit: 192m
+    memswap_limit: 256m
     restart: unless-stopped
     logging: *bounded-logging
     env_file:
@@ -56,6 +58,8 @@ services:
 
   worker:
     build: .
+    mem_limit: 256m
+    memswap_limit: 320m
     restart: unless-stopped
     logging: *bounded-logging
     env_file:

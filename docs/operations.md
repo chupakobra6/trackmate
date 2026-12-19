@@ -7,6 +7,16 @@ Telegram E2E.
 Do not run these commands against production by accident. Check the current
 `.env`, `docker context`, and git commit before touching a long-lived bot.
 
+## NL resource limits
+
+Compose limits the API to 192 MiB of RAM and the worker to 256 MiB.
+Each has up to 64 MiB of additional swap where supported. These limits
+are ceilings, not reservations. Check cgroup memory usage and OOM events
+before applying changes with `docker update`. Verify container IDs, start
+times, health and queue progress afterwards. The settings also apply to
+local Compose. PostgreSQL needs a separate budget including shared buffers,
+concurrent connections and maintenance; do not size it from one process RSS.
+
 ## Local Docker
 
 Fresh local start:
