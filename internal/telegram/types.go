@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -231,42 +232,10 @@ type ForumTopic struct {
 	Name            string `json:"name,omitempty"`
 }
 
-type getUpdatesResponse struct {
-	OK     bool     `json:"ok"`
-	Result []Update `json:"result"`
-}
-
-type messageResponse struct {
-	OK          bool    `json:"ok"`
-	Description string  `json:"description,omitempty"`
-	Result      Message `json:"result"`
-}
-
-type userResponse struct {
-	OK          bool   `json:"ok"`
+type apiResponse[T any] struct {
+	OK          *bool  `json:"ok"`
 	Description string `json:"description,omitempty"`
-	Result      User   `json:"result"`
+	Result      T      `json:"result"`
 }
 
-type chatResponse struct {
-	OK          bool   `json:"ok"`
-	Description string `json:"description,omitempty"`
-	Result      Chat   `json:"result"`
-}
-
-type chatMemberResponse struct {
-	OK          bool       `json:"ok"`
-	Description string     `json:"description,omitempty"`
-	Result      ChatMember `json:"result"`
-}
-
-type forumTopicResponse struct {
-	OK          bool       `json:"ok"`
-	Description string     `json:"description,omitempty"`
-	Result      ForumTopic `json:"result"`
-}
-
-type baseResponse struct {
-	OK          bool   `json:"ok"`
-	Description string `json:"description,omitempty"`
-}
+type baseResponse = apiResponse[json.RawMessage]

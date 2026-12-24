@@ -1,6 +1,8 @@
 .git
 .env
 .env.*
+.sessions
+inbox
 .venv
 .pytest_cache
 .ruff_cache

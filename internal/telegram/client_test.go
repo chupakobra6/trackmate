@@ -154,3 +154,34 @@ func TestSendMessageRetriesFailureBeforeRequestWrite(t *testing.T) {
 		t.Fatalf("safe retry message=%+v attempts=%d err=%v", message, attempts, err)
 	}
 }
+
+func TestRejectUnconfirmedTelegramResponses(t *testing.T) {
+	for _, tc := range []struct {
+		body                        string
+		ambiguous, acceptedDeletion bool
+	}{
+		{`{"ok":false}`, false, false},
+		{`{}`, true, false},
+		{`{"ok":false,"description":"bad test-token"}`, false, false},
+		{`{"ok":true,"result":{}}`, true, true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			attempts := 0
+			c := &Client{token: "test-token", http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}}
+			for _, send := range []func(context.Context, SendMessageRequest) (Message, error){c.SendMessage, c.SendMessageOnce} {
+				attempts = 0
+				_, err := send(context.Background(), SendMessageRequest{})
+				var apiErr *Error
+				if !errors.As(err, &apiErr) || apiErr.Ambiguous != tc.ambiguous || strings.Contains(err.Error(), c.token) || attempts != 1 {
+					t.Errorf("attempts=%d err=%v", attempts, err)
+				}
+			}
+			if err := c.DeleteMessage(context.Background(), 1, 2); (err == nil) != tc.acceptedDeletion {
+				t.Errorf("delete error=%v", err)
+			}
+		})
+	}
+}

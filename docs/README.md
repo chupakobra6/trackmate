@@ -6,6 +6,9 @@
 - [architecture.md](architecture.md)
   Current Go architecture, runtime contracts, product topics, data model, and worker behavior.
 
+- [product/routines-goals.md](product/routines-goals.md)
+  Правила рутин и сезонных целей.
+
 - [operations.md](operations.md)
   Local Docker, backup/restore, production update safety, schema checks, and Telegram E2E cleanup.
 

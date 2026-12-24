@@ -9,6 +9,8 @@ Trackmate 2.0 is Go-only. The active local runtime is:
 - `migrate`: goose migrations.
 - PostgreSQL: primary state store.
 
+Служебные команды: `trackmate-healthcheck` проверяет готовность при локальном запуске и связь с PostgreSQL, `trackmate-report` формирует снимок и публикует [ежемесячный отчёт](docs/monthly-reports.md).
+
 The product owns four forum topics:
 
 - `Сегодня`

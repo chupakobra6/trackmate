@@ -72,7 +72,7 @@ func (c *Client) PollUpdates(ctx context.Context, offset int64, timeoutSeconds i
 		"timeout":         timeoutSeconds,
 		"allowed_updates": []string{"message", "edited_message", "callback_query", "my_chat_member"},
 	}
-	var response getUpdatesResponse
+	var response apiResponse[[]Update]
 	if err := c.callJSON(ctx, "getUpdates", body, &response); err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (c *Client) SendMessage(ctx context.Context, request SendMessageRequest) (M
 	if request.ParseMode == "" {
 		request.ParseMode = "HTML"
 	}
-	var response messageResponse
+	var response apiResponse[Message]
 	if err := c.callJSON(ctx, "sendMessage", request, &response); err != nil {
 		return Message{}, err
 	}
@@ -115,7 +115,7 @@ func (c *Client) SendMessageOnce(ctx context.Context, request SendMessageRequest
 	if err := c.waitRateLimit(ctx); err != nil {
 		return Message{}, err
 	}
-	var response messageResponse
+	var response apiResponse[Message]
 	if err := c.callJSONOnce(ctx, "sendMessage", encoded, &response); err != nil {
 		c.recordRateLimit(err)
 		return Message{}, err
@@ -175,7 +175,7 @@ func (c *Client) PinChatMessage(ctx context.Context, chatID int64, messageID int
 }
 
 func (c *Client) GetMe(ctx context.Context) (User, error) {
-	var response userResponse
+	var response apiResponse[User]
 	if err := c.callJSON(ctx, "getMe", map[string]any{}, &response); err != nil {
 		return User{}, err
 	}
@@ -183,7 +183,7 @@ func (c *Client) GetMe(ctx context.Context) (User, error) {
 }
 
 func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
-	var response chatResponse
+	var response apiResponse[Chat]
 	if err := c.callJSON(ctx, "getChat", map[string]any{"chat_id": chatID}, &response); err != nil {
 		return Chat{}, err
 	}
@@ -191,7 +191,7 @@ func (c *Client) GetChat(ctx context.Context, chatID int64) (Chat, error) {
 }
 
 func (c *Client) GetChatMember(ctx context.Context, chatID int64, userID int64) (ChatMember, error) {
-	var response chatMemberResponse
+	var response apiResponse[ChatMember]
 	if err := c.callJSON(ctx, "getChatMember", map[string]any{"chat_id": chatID, "user_id": userID}, &response); err != nil {
 		return ChatMember{}, err
 	}
@@ -199,7 +199,7 @@ func (c *Client) GetChatMember(ctx context.Context, chatID int64, userID int64) 
 }
 
 func (c *Client) CreateForumTopic(ctx context.Context, request CreateForumTopicRequest) (ForumTopic, error) {
-	var response forumTopicResponse
+	var response apiResponse[ForumTopic]
 	if err := c.callJSON(ctx, "createForumTopic", request, &response); err != nil {
 		return ForumTopic{}, err
 	}
@@ -217,7 +217,7 @@ func (c *Client) EditForumTopic(ctx context.Context, request EditForumTopicReque
 	return nil
 }
 
-func (c *Client) callJSON(ctx context.Context, method string, request any, dest any) error {
+func (c *Client) callJSON(ctx context.Context, method string, request any, dest responseDecoder) error {
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -250,7 +250,7 @@ func (c *Client) callJSON(ctx context.Context, method string, request any, dest 
 	return lastErr
 }
 
-func (c *Client) callJSONOnce(ctx context.Context, method string, encoded []byte, dest any) error {
+func (c *Client) callJSONOnce(ctx context.Context, method string, encoded []byte, dest responseDecoder) error {
 	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout(method))
 	defer cancel()
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, c.apiURL(method), bytes.NewReader(encoded))
@@ -289,13 +289,35 @@ func (c *Client) callJSONOnce(ctx context.Context, method string, encoded []byte
 		}
 		return c.redactError(apiErr)
 	}
-	decoder := json.NewDecoder(resp.Body)
-	if err := decoder.Decode(dest); err != nil {
-		return c.redactError(&Error{Method: method, Description: err.Error(), Ambiguous: method == "sendMessage"})
+	if err := dest.decode(method, resp.Body); err != nil {
+		return c.redactError(err)
 	}
-	if description := responseDescription(dest); description != "" {
-		return &Error{Method: method, Description: description}
+	return nil
+}
+
+type responseDecoder interface {
+	decode(method string, body io.Reader) error
+}
+
+func (r *apiResponse[T]) decode(method string, body io.Reader) error {
+	// A failed attempt can leave partial fields. Never reuse them on retry.
+	var next apiResponse[T]
+	if err := json.NewDecoder(body).Decode(&next); err != nil {
+		return &Error{Method: method, Description: err.Error(), Ambiguous: method == "sendMessage"}
 	}
+	if next.OK == nil {
+		return &Error{Method: method, Description: "missing ok", Ambiguous: method == "sendMessage"}
+	}
+	if !*next.OK {
+		if next.Description == "" {
+			next.Description = "ok=false"
+		}
+		return &Error{Method: method, Description: next.Description}
+	}
+	if msg, ok := any(next.Result).(Message); ok && msg.MessageID <= 0 {
+		return &Error{Method: method, Description: "missing message_id", Ambiguous: true}
+	}
+	*r = next
 	return nil
 }
 
@@ -324,40 +346,6 @@ func (c *Client) waitRateLimit(ctx context.Context) error {
 			return err
 		}
 	}
-}
-
-func responseDescription(dest any) string {
-	switch v := dest.(type) {
-	case *baseResponse:
-		if !v.OK {
-			return v.Description
-		}
-	case *getUpdatesResponse:
-		if !v.OK {
-			return "getUpdates not ok"
-		}
-	case *messageResponse:
-		if !v.OK {
-			return v.Description
-		}
-	case *userResponse:
-		if !v.OK {
-			return v.Description
-		}
-	case *chatResponse:
-		if !v.OK {
-			return v.Description
-		}
-	case *chatMemberResponse:
-		if !v.OK {
-			return v.Description
-		}
-	case *forumTopicResponse:
-		if !v.OK {
-			return v.Description
-		}
-	}
-	return ""
 }
 
 func retryAttempts(method string) int {
