@@ -48,12 +48,21 @@ func seedGoalRetry(t *testing.T, store *postgres.Store, n int) time.Time {
 	}
 	return time.Date(2026, 6, 28, 20, 0, 0, 0, time.UTC)
 }
+
+func goalTickTime(t *testing.T, store *postgres.Store, at time.Time) time.Time {
+	t.Helper()
+	if err := store.Queries().SetClockOverride(t.Context(), &at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
 func TestFailedWeeklyReviewDoesNotBlockOthersOrExpiredFinal(t *testing.T) {
 	store, _ := testsupport.OpenMigratedStore(t)
 	now := seedGoalRetry(t, store, 2)
 	ctx := context.Background()
 	tg := &retryTelegram{fail: true}
-	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, now); err != nil {
+	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, goalTickTime(t, store, now)); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 1 {
@@ -61,26 +70,26 @@ func TestFailedWeeklyReviewDoesNotBlockOthersOrExpiredFinal(t *testing.T) {
 	}
 	// The failed initial delivery is already beyond its product deadline at season end.
 	end := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
-	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, end); err != nil {
+	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, goalTickTime(t, store, end)); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 1 {
 		t.Fatal("expired weekly review resent")
 	}
 	tg.fail = true
-	if err := appgoals.DispatchFinalReviews(ctx, store, tg, end); err != nil {
+	if err := appgoals.DispatchFinalReviews(ctx, store, tg, goalTickTime(t, store, end)); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 2 {
 		t.Fatal("failed first final blocked independent final")
 	}
-	if err := appgoals.DispatchFinalReviews(ctx, store, tg, end); err != nil {
+	if err := appgoals.DispatchFinalReviews(ctx, store, tg, goalTickTime(t, store, end)); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 2 {
 		t.Fatal("final retried before deadline")
 	}
-	if err := appgoals.DispatchFinalReviews(ctx, store, tg, end.Add(time.Minute)); err != nil {
+	if err := appgoals.DispatchFinalReviews(ctx, store, tg, goalTickTime(t, store, end.Add(time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 3 {
@@ -92,17 +101,17 @@ func TestDeferredReminderPreservesPriorPrompt(t *testing.T) {
 	now := seedGoalRetry(t, store, 1)
 	ctx := context.Background()
 	tg := &retryTelegram{}
-	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, now); err != nil {
+	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, goalTickTime(t, store, now)); err != nil {
 		t.Fatal(err)
 	}
 	tg.fail = true
-	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, now.Add(24*time.Hour)); err != nil {
+	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, goalTickTime(t, store, now.Add(24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.deleted) != 0 || len(tg.sent) != 1 {
 		t.Fatal("deferred reminder removed existing prompt")
 	}
-	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, now.Add(24*time.Hour+time.Minute)); err != nil {
+	if err := appgoals.DispatchWeeklyReviews(ctx, store, tg, goalTickTime(t, store, now.Add(24*time.Hour+time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	if len(tg.sent) != 2 || len(tg.deleted) != 1 {

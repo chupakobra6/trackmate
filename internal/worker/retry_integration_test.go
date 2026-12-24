@@ -242,6 +242,11 @@ func TestTickClaimsDoNotImmediatelyReclaimFailedAlertOrProgress(t *testing.T) {
 			first := true
 			tg := &rejectingTelegram{reject: func(r telegram.SendMessageRequest) error {
 				if r.MessageThreadID == thread && first {
+					// Simulate a slow send without sleeping. The retry delay starts at failure.
+					now = now.Add(90 * time.Second)
+					if err := q.SetClockOverride(ctx, &now); err != nil {
+						t.Fatal(err)
+					}
 					first = false
 					return &telegram.Error{StatusCode: 400, Description: "bad fixture"}
 				}
@@ -261,11 +266,15 @@ func TestTickClaimsDoNotImmediatelyReclaimFailedAlertOrProgress(t *testing.T) {
 				t.Fatal("later independent progress failed to advance")
 			}
 			before := tg.attempts
-			if err := runner.Tick(bounded, now); err != nil {
+			early := now.Add(time.Minute - time.Second)
+			if err := q.SetClockOverride(ctx, &early); err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.Tick(bounded, early); err != nil {
 				t.Fatal(err)
 			}
 			if tg.attempts != before {
-				t.Fatal("immediate claim retry")
+				t.Fatal("premature claim retry")
 			}
 			now = now.Add(time.Minute)
 			if err := q.SetClockOverride(ctx, &now); err != nil {

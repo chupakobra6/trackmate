@@ -75,10 +75,6 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) (err error) {
 }
 
 func (r *Runner) DispatchAlerts(ctx context.Context) error {
-	now, err := r.Store.Queries().CurrentNow(ctx, time.Now().UTC())
-	if err != nil {
-		return err
-	}
 	for {
 		alert, ok, err := r.Store.Queries().ClaimPendingAlert(ctx)
 		if err != nil || !ok {
@@ -90,7 +86,7 @@ func (r *Runner) DispatchAlerts(ctx context.Context) error {
 			return err
 		}
 		if !found {
-			if err := r.deferUnavailableAlert(ctx, alert.ID, now, "daily task missing"); err != nil {
+			if err := r.deferUnavailableAlert(ctx, alert.ID, "daily task missing"); err != nil {
 				return err
 			}
 			continue
@@ -114,7 +110,7 @@ func (r *Runner) DispatchAlerts(ctx context.Context) error {
 			return err
 		}
 		if !found {
-			if err := r.deferUnavailableAlert(ctx, alert.ID, now, "workspace missing"); err != nil {
+			if err := r.deferUnavailableAlert(ctx, alert.ID, "workspace missing"); err != nil {
 				return err
 			}
 			continue
@@ -135,7 +131,7 @@ func (r *Runner) DispatchAlerts(ctx context.Context) error {
 			return err
 		}
 		if !found {
-			if err := r.deferUnavailableAlert(ctx, alert.ID, now, "Today topic missing"); err != nil {
+			if err := r.deferUnavailableAlert(ctx, alert.ID, "Today topic missing"); err != nil {
 				return err
 			}
 			continue
@@ -153,7 +149,7 @@ func (r *Runner) DispatchAlerts(ctx context.Context) error {
 			message, err = r.TG.SendMessage(ctx, request)
 		}
 		if err != nil {
-			retryErr := appdelivery.Defer(ctx, r.Store.Queries(), "alert", alert.ID, now, err)
+			retryErr := appdelivery.Defer(ctx, r.Store.Queries(), "alert", alert.ID, err)
 			requeueErr := r.Store.Queries().RequeueAlert(ctx, alert.ID)
 			if retryErr != nil || requeueErr != nil {
 				return errors.Join(retryErr, requeueErr)
@@ -186,8 +182,8 @@ func participantUsername(participant postgres.Participant) string {
 	return *participant.Username
 }
 
-func (r *Runner) deferUnavailableAlert(ctx context.Context, id int64, now time.Time, reason string) error {
-	if err := r.Store.Queries().RecordDeliveryFailure(ctx, "alert", id, now, reason, false); err != nil {
+func (r *Runner) deferUnavailableAlert(ctx context.Context, id int64, reason string) error {
+	if err := r.Store.Queries().RecordDeliveryFailure(ctx, "alert", id, reason, false); err != nil {
 		return err
 	}
 	if r.Logger != nil {

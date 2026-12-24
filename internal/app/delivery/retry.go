@@ -19,14 +19,14 @@ func Run(ctx context.Context, q *postgres.Queries, operation string, id int64, n
 		return err
 	}
 	if err = fn(); err != nil {
-		return Defer(ctx, q, operation, id, now, err)
+		return Defer(ctx, q, operation, id, err)
 	}
 	return q.ClearDeliveryRetry(ctx, operation, id)
 }
 
 // Defer records Telegram failures only. Storage, cancellation and unknown errors
 // remain fatal; a service-wide Telegram failure is both recorded and surfaced.
-func Defer(ctx context.Context, q *postgres.Queries, operation string, id int64, now time.Time, cause error) error {
+func Defer(ctx context.Context, q *postgres.Queries, operation string, id int64, cause error) error {
 	var apiErr *telegram.Error
 	if !onlyTelegramErrors(cause) || !errors.As(cause, &apiErr) {
 		return cause
@@ -39,7 +39,7 @@ func Defer(ctx context.Context, q *postgres.Queries, operation string, id int64,
 		defer cancel()
 		ctx = cleanupCtx
 	}
-	if err := q.RecordDeliveryFailure(ctx, operation, id, now, apiErr.Error(), apiErr.Ambiguous); err != nil {
+	if err := q.RecordDeliveryFailure(ctx, operation, id, apiErr.Error(), apiErr.Ambiguous); err != nil {
 		return errors.Join(cause, err)
 	}
 	if apiErr.Ambiguous {

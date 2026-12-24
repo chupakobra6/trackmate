@@ -11,14 +11,15 @@ func (q *Queries) DeliveryReady(ctx context.Context, operation string, id int64,
 	return ready, err
 }
 
-func (q *Queries) RecordDeliveryFailure(ctx context.Context, operation string, id int64, now time.Time, cause string, suspend bool) error {
+func (q *Queries) RecordDeliveryFailure(ctx context.Context, operation string, id int64, cause string, suspend bool) error {
 	_, err := q.db.Exec(ctx, `INSERT INTO worker_delivery_retries(operation,entity_id,attempts,next_attempt_at,last_error,updated_at,exhausted)
- VALUES($1,$2,1,$3::timestamptz+interval '1 minute',$4,$3,$5)
+ SELECT $1,$2,1,failed_at+interval '1 minute',$3,failed_at,$4
+ FROM (SELECT COALESCE((SELECT override_now FROM app_clock WHERE singleton), statement_timestamp()) AS failed_at) AS failure
  ON CONFLICT(operation,entity_id) DO UPDATE SET
  attempts=LEAST(worker_delivery_retries.attempts+1,8),
- next_attempt_at=$3::timestamptz + interval '1 minute' * power(2,LEAST(worker_delivery_retries.attempts,6)),
- exhausted=$5 OR worker_delivery_retries.attempts+1>=8,
- last_error=$4,updated_at=$3`, operation, id, now, cause, suspend)
+ next_attempt_at=EXCLUDED.updated_at + interval '1 minute' * power(2,LEAST(worker_delivery_retries.attempts,6)),
+ exhausted=EXCLUDED.exhausted OR worker_delivery_retries.attempts+1>=8,
+ last_error=EXCLUDED.last_error,updated_at=EXCLUDED.updated_at`, operation, id, cause, suspend)
 	return err
 }
 

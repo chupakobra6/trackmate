@@ -168,7 +168,7 @@ func RunCheckinTransitions(ctx context.Context, store *postgres.Store, tg telegr
 			return deliverRoutineAutoCloseNotice(ctx, q, tg, logger, item, nowUTC)
 		})
 		if err != nil {
-			if err := delivery.Defer(ctx, store.Queries(), "routine_close", item.Checkin.ID, nowUTC, err); err != nil {
+			if err := delivery.Defer(ctx, store.Queries(), "routine_close", item.Checkin.ID, err); err != nil {
 				return err
 			}
 			continue
