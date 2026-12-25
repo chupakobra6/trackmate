@@ -50,6 +50,9 @@ func (r *Runner) Tick(ctx context.Context, now time.Time) (err error) {
 	}); err != nil {
 		return err
 	}
+	if err := apptoday.RetryCards(ctx, r.Store, r.TG, current); err != nil {
+		return err
+	}
 	if err := approutine.DispatchDueCheckins(ctx, r.Store, r.TG, r.Logger, current); err != nil {
 		return err
 	}
@@ -183,7 +186,7 @@ func participantUsername(participant postgres.Participant) string {
 }
 
 func (r *Runner) deferUnavailableAlert(ctx context.Context, id int64, reason string) error {
-	if err := r.Store.Queries().RecordDeliveryFailure(ctx, "alert", id, reason, false); err != nil {
+	if err := r.Store.Queries().RecordDeliveryFailure(ctx, "alert", id, reason, false, 0); err != nil {
 		return err
 	}
 	if r.Logger != nil {

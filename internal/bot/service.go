@@ -9,6 +9,7 @@ import (
 	"time"
 
 	appsetup "github.com/igor/trackmate/internal/app/setup"
+	apptoday "github.com/igor/trackmate/internal/app/today"
 	"github.com/igor/trackmate/internal/domain"
 	"github.com/igor/trackmate/internal/messages"
 	"github.com/igor/trackmate/internal/storage/postgres"
@@ -122,7 +123,7 @@ func (s *Service) handleEditedMessage(ctx context.Context, message telegram.Mess
 			ChatID:      message.Chat.ID,
 			MessageID:   *task.TodayCardMessageID,
 			Text:        ui.FormatDailyTaskCard(task, telegram.DisplayName(*message.From), message.From.Username, "", message.Chat.ID),
-			ReplyMarkup: dailyTaskCardKeyboard(task),
+			ReplyMarkup: apptoday.CardKeyboard(task),
 		}, messages.Text("progress.edit_failed.target_today_card"), optionalInt64(task.TaskMessageThreadID)); err != nil {
 			return err
 		}
@@ -305,6 +306,7 @@ func (s *Service) handleTodayAdd(ctx context.Context, callback telegram.Callback
 	}
 	user := callback.From
 	var answer CallbackAnswer
+	var reserved postgres.DailyTask
 	err = s.Store.InTx(ctx, func(q *postgres.Queries) error {
 		participant, err := q.RegisterParticipant(ctx, workspace.ID, user.ID, user.Username, telegram.DisplayName(user))
 		if err != nil {
@@ -353,17 +355,8 @@ func (s *Service) handleTodayAdd(ctx context.Context, callback telegram.Callback
 				answer.Text = messages.Text("callback.today.summary_exists")
 				return nil
 			}
-			card, err := s.Telegram.SendMessage(ctx, telegram.SendMessageRequest{
-				ChatID:              callback.Message.Chat.ID,
-				MessageThreadID:     callback.Message.MessageThreadID,
-				Text:                ui.FormatDailyTaskCard(summary, telegram.DisplayName(user), user.Username, "", callback.Message.Chat.ID),
-				ReplyMarkup:         ui.DailySummaryStatusKeyboard(summary.ID),
-				DisableNotification: true,
-			})
-			if err != nil {
-				return err
-			}
-			return q.SetDailyTaskCardMessageID(ctx, summary.ID, card.MessageID)
+			reserved = summary
+			return apptoday.ReserveCard(ctx, q, summary.ID)
 		}
 		nudge, err := s.goalNudge(ctx, q, workspace, participant, "task_text:"+taskDate.Format("2006-01-02"), "")
 		if err != nil {
@@ -384,6 +377,9 @@ func (s *Service) handleTodayAdd(ctx context.Context, callback telegram.Callback
 		})
 		return err
 	})
+	if err == nil && reserved.ID != 0 {
+		err = apptoday.SendReservedCard(ctx, s.Store, s.Telegram, reserved, workspace.ChatID, callback.Message.MessageThreadID, user)
+	}
 	return answer, err
 }
 
@@ -419,13 +415,16 @@ func (s *Service) handlePendingInputMessage(ctx context.Context, message telegra
 }
 
 func (s *Service) consumeDailyTaskText(ctx context.Context, workspace postgres.Workspace, message telegram.Message) error {
-	return s.Store.InTx(ctx, func(q *postgres.Queries) error {
+	var reserved postgres.DailyTask
+	var promptID int64
+	var notice string
+	user := *message.From
+	err := s.Store.InTx(ctx, func(q *postgres.Queries) error {
 		pending, ok, err := q.ClaimPendingInput(ctx, workspace.ID, message.From.ID, message.MessageThreadID, domain.PendingDailyTaskText)
 		if err != nil || !ok {
 			return err
 		}
-		_ = s.Telegram.DeleteMessage(ctx, message.Chat.ID, payloadInt64(pending.Payload, "prompt_message_id"))
-		user := *message.From
+		promptID = payloadInt64(pending.Payload, "prompt_message_id")
 		participant, err := q.RegisterParticipant(ctx, workspace.ID, user.ID, user.Username, telegram.DisplayName(user))
 		if err != nil {
 			return err
@@ -448,27 +447,25 @@ func (s *Service) consumeDailyTaskText(ctx context.Context, workspace postgres.W
 			if task.ID == 0 || task.TaskDate.Format("2006-01-02") != taskDate.Format("2006-01-02") {
 				text = "⚠️ <b>" + messages.Text("callback.today.close_previous") + "</b>"
 			}
-			_, _ = s.Telegram.SendMessage(ctx, telegram.SendMessageRequest{
-				ChatID:              message.Chat.ID,
-				MessageThreadID:     message.MessageThreadID,
-				Text:                text,
-				ReplyMarkup:         ui.DismissKeyboard(user.ID),
-				DisableNotification: true,
-			})
+			notice = text
 			return nil
 		}
-		card, err := s.Telegram.SendMessage(ctx, telegram.SendMessageRequest{
-			ChatID:              message.Chat.ID,
-			MessageThreadID:     message.MessageThreadID,
-			Text:                ui.FormatDailyTaskCard(task, telegram.DisplayName(user), user.Username, "", message.Chat.ID),
-			ReplyMarkup:         ui.DailyTaskKeyboard(task.ID),
-			DisableNotification: true,
-		})
-		if err != nil {
-			return err
-		}
-		return q.SetDailyTaskCardMessageID(ctx, task.ID, card.MessageID)
+		reserved = task
+		return apptoday.ReserveCard(ctx, q, task.ID)
 	})
+	if err != nil {
+		return err
+	}
+	if promptID != 0 {
+		_ = s.Telegram.DeleteMessage(ctx, message.Chat.ID, promptID)
+	}
+	if notice != "" {
+		_, _ = s.Telegram.SendMessage(ctx, telegram.SendMessageRequest{ChatID: message.Chat.ID, MessageThreadID: message.MessageThreadID, Text: notice, ReplyMarkup: ui.DismissKeyboard(user.ID), DisableNotification: true})
+	}
+	if reserved.ID == 0 {
+		return nil
+	}
+	return apptoday.SendReservedCard(ctx, s.Store, s.Telegram, reserved, workspace.ChatID, message.MessageThreadID, user)
 }
 
 func (s *Service) consumeDailyTaskReport(ctx context.Context, workspace postgres.Workspace, message telegram.Message) error {
@@ -534,7 +531,7 @@ func (s *Service) consumeDailyReport(ctx context.Context, workspace postgres.Wor
 		return nil
 	}
 	if found && task.TodayCardMessageID != nil {
-		replyMarkup := dailyTaskCardKeyboard(task)
+		replyMarkup := apptoday.CardKeyboard(task)
 		if task.Kind.IsSummary() {
 			replyMarkup = ui.EmptyKeyboard()
 		}
@@ -825,16 +822,6 @@ func truncateProgressAlertError(text string) string {
 		return text
 	}
 	return text[:maxLen] + "..."
-}
-
-func dailyTaskCardKeyboard(task postgres.DailyTask) *telegram.InlineKeyboardMarkup {
-	if task.Status.IsOpen() {
-		if task.Kind.IsSummary() {
-			return ui.DailySummaryStatusKeyboard(task.ID)
-		}
-		return ui.DailyTaskKeyboard(task.ID)
-	}
-	return nil
 }
 
 func dailyEntryStatusKeyboard(task postgres.DailyTask) *telegram.InlineKeyboardMarkup {

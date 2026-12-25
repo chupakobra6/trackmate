@@ -185,3 +185,20 @@ func TestRejectUnconfirmedTelegramResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestSendMessageDoesNotRetryUncertainHTTPStatus(t *testing.T) {
+	for _, status := range []int{408, 500, 502, 503, 504} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			attempts := 0
+			c := &Client{token: "test-token", http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				attempts++
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(http.StatusText(status)))}, nil
+			})}}
+			_, err := c.SendMessage(t.Context(), SendMessageRequest{})
+			var apiErr *Error
+			if !errors.As(err, &apiErr) || !apiErr.Ambiguous || attempts != 1 {
+				t.Fatalf("attempts=%d err=%v", attempts, err)
+			}
+		})
+	}
+}

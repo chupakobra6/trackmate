@@ -44,32 +44,33 @@ type CallbackQuery struct {
 }
 
 type Message struct {
-	MessageID       int64           `json:"message_id"`
-	MessageThreadID int64           `json:"message_thread_id,omitempty"`
-	DateUnix        int64           `json:"date"`
-	From            *User           `json:"from,omitempty"`
-	Chat            Chat            `json:"chat"`
-	Text            string          `json:"text,omitempty"`
-	Entities        []MessageEntity `json:"entities,omitempty"`
-	Caption         string          `json:"caption,omitempty"`
-	CaptionEntities []MessageEntity `json:"caption_entities,omitempty"`
-	MediaGroupID    string          `json:"media_group_id,omitempty"`
-	Voice           *Voice          `json:"voice,omitempty"`
-	VideoNote       *VideoNote      `json:"video_note,omitempty"`
-	Video           *Video          `json:"video,omitempty"`
-	Photo           []PhotoSize     `json:"photo,omitempty"`
-	Audio           *Audio          `json:"audio,omitempty"`
-	Document        *Document       `json:"document,omitempty"`
-	Animation       *Animation      `json:"animation,omitempty"`
-	Sticker         *Sticker        `json:"sticker,omitempty"`
-	Contact         *Contact        `json:"contact,omitempty"`
-	Location        *Location       `json:"location,omitempty"`
-	Venue           *Venue          `json:"venue,omitempty"`
-	Poll            *Poll           `json:"poll,omitempty"`
-	Dice            *Dice           `json:"dice,omitempty"`
-	Game            *Game           `json:"game,omitempty"`
-	Invoice         *Invoice        `json:"invoice,omitempty"`
-	ForwardOrigin   *ForwardOrigin  `json:"forward_origin,omitempty"`
+	ReplyMarkup     *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+	MessageID       int64                 `json:"message_id"`
+	MessageThreadID int64                 `json:"message_thread_id,omitempty"`
+	DateUnix        int64                 `json:"date"`
+	From            *User                 `json:"from,omitempty"`
+	Chat            Chat                  `json:"chat"`
+	Text            string                `json:"text,omitempty"`
+	Entities        []MessageEntity       `json:"entities,omitempty"`
+	Caption         string                `json:"caption,omitempty"`
+	CaptionEntities []MessageEntity       `json:"caption_entities,omitempty"`
+	MediaGroupID    string                `json:"media_group_id,omitempty"`
+	Voice           *Voice                `json:"voice,omitempty"`
+	VideoNote       *VideoNote            `json:"video_note,omitempty"`
+	Video           *Video                `json:"video,omitempty"`
+	Photo           []PhotoSize           `json:"photo,omitempty"`
+	Audio           *Audio                `json:"audio,omitempty"`
+	Document        *Document             `json:"document,omitempty"`
+	Animation       *Animation            `json:"animation,omitempty"`
+	Sticker         *Sticker              `json:"sticker,omitempty"`
+	Contact         *Contact              `json:"contact,omitempty"`
+	Location        *Location             `json:"location,omitempty"`
+	Venue           *Venue                `json:"venue,omitempty"`
+	Poll            *Poll                 `json:"poll,omitempty"`
+	Dice            *Dice                 `json:"dice,omitempty"`
+	Game            *Game                 `json:"game,omitempty"`
+	Invoice         *Invoice              `json:"invoice,omitempty"`
+	ForwardOrigin   *ForwardOrigin        `json:"forward_origin,omitempty"`
 }
 
 func (m Message) Date() time.Time {

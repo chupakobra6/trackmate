@@ -41,7 +41,15 @@ func (s *Service) authorizeCallback(ctx context.Context, callback telegram.Callb
 		if !found {
 			return staleCallbackAnswer(), false, nil
 		}
-		return s.authorizeOwnedCallback(ctx, callback, task.WorkspaceGroupID, task.OwnerUserID)
+		answer, allowed, err := s.authorizeOwnedCallback(ctx, callback, task.WorkspaceGroupID, task.OwnerUserID)
+		if err != nil || !allowed || task.TodayCardMessageID != nil {
+			return answer, allowed, err
+		}
+		ok, err := s.recoverDailyCard(ctx, callback, task)
+		if err != nil || !ok {
+			return staleCallbackAnswer(), false, err
+		}
+		return answer, true, nil
 	case domain.CallbackAlertAck:
 		alert, found, err := s.Store.Queries().GetAlert(ctx, parsed.AlertID)
 		if err != nil {

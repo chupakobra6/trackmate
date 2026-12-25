@@ -271,7 +271,7 @@ func (c *Client) callJSONOnce(ctx context.Context, method string, encoded []byte
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		apiErr := &Error{Method: method, StatusCode: resp.StatusCode, Description: string(body)}
+		apiErr := &Error{Method: method, StatusCode: resp.StatusCode, Description: string(body), Ambiguous: method == "sendMessage" && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout)}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			var response struct {
 				Parameters struct {

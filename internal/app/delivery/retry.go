@@ -39,7 +39,7 @@ func Defer(ctx context.Context, q *postgres.Queries, operation string, id int64,
 		defer cancel()
 		ctx = cleanupCtx
 	}
-	if err := q.RecordDeliveryFailure(ctx, operation, id, apiErr.Error(), apiErr.Ambiguous); err != nil {
+	if err := q.RecordDeliveryFailure(ctx, operation, id, apiErr.Error(), apiErr.Ambiguous, apiErr.RetryAfter); err != nil {
 		return errors.Join(cause, err)
 	}
 	if apiErr.Ambiguous {

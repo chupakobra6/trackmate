@@ -83,12 +83,12 @@ RETURNING id, workspace_group_id, participant_id, owner_user_id, task_date, entr
 }
 
 func (q *Queries) SetDailyTaskCardMessageID(ctx context.Context, taskID int64, messageID int64) error {
-	_, err := q.db.Exec(ctx, `
+	tag, err := q.db.Exec(ctx, `
 UPDATE daily_tasks
 SET today_card_message_id = $2
-WHERE id = $1
+WHERE id = $1 AND (today_card_message_id IS NULL OR today_card_message_id = $2)
 `, taskID, messageID)
-	return err
+	return requireDeliveryClaim(tag, err, "daily card", taskID)
 }
 
 func (q *Queries) GetTask(ctx context.Context, taskID int64) (DailyTask, bool, error) {
