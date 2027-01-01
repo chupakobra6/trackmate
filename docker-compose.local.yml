@@ -2,7 +2,7 @@ x-local-startup: &local-startup
   environment:
     TRACKMATE__STARTUP_READY_FILE: /run/trackmate-ready/ready
   tmpfs:
-    - /run/trackmate-ready:mode=0700
+    - /run/trackmate-ready:uid=10001,gid=10001,mode=0700,size=64k,noexec,nodev,nosuid
   healthcheck:
     interval: 2s
     timeout: 5s

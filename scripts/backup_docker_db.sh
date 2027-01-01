@@ -18,8 +18,7 @@ OUTPUT_PATH=""
 FORCE=0
 STOP_APP=0
 SUCCESS=0
-API_WAS_RUNNING=0
-WORKER_WAS_RUNNING=0
+RUNNING_CONTAINERS=""
 APP_STOP_ATTEMPTED=0
 TEMP_ARCHIVE=""
 STAGE_DIR=""
@@ -76,7 +75,7 @@ resolve_path() {
   fi
 }
 
-app_was_running() (
+running_containers() (
   set -f
   declared=0
   for configured in $CONFIGURED_SERVICES; do
@@ -85,30 +84,18 @@ app_was_running() (
       break
     fi
   done
-  if [ "$declared" -eq 0 ]; then
-    printf '0\n'
-    exit 0
-  fi
+  [ "$declared" -eq 1 ] || exit 0
   instances=$(docker compose ps --all -q "$1") || {
     echo "Could not list containers for service '$1'." >&2
     exit 1
   }
-  if [ -z "$instances" ]; then
-    printf '0\n'
-    exit 0
-  fi
-  states=$(docker inspect --format '{{.State.Status}}' $instances) || {
-    echo "Could not inspect containers for service '$1'." >&2
-    exit 1
-  }
-  if [ -z "$states" ]; then
-    echo "No container state reported for service '$1'." >&2
-    exit 1
-  fi
-  running=0
-  for state in $states; do
+  for instance in $instances; do
+    state=$(docker inspect --format '{{.State.Status}}' "$instance") || {
+      echo "Could not inspect containers for service '$1'." >&2
+      exit 1
+    }
     case "$state" in
-      running) running=1 ;;
+      running) printf '%s\n' "$instance" ;;
       created|exited|dead) ;;
       *)
         echo "Cannot prepare cutover while service '$1' has container state '$state'." >&2
@@ -116,7 +103,6 @@ app_was_running() (
         ;;
     esac
   done
-  printf '%s\n' "$running"
 )
 
 container_id() {
@@ -233,18 +219,12 @@ cleanup() {
   fi
 
   if [ "$APP_STOP_ATTEMPTED" -eq 1 ] && [ "$SUCCESS" -ne 1 ]; then
-    services=""
-    if [ "$API_WAS_RUNNING" -eq 1 ]; then
-      services="$services $API_SERVICE"
-    fi
-    if [ "$WORKER_WAS_RUNNING" -eq 1 ]; then
-      services="$services $WORKER_SERVICE"
-    fi
-    if [ -n "$services" ]; then
-      echo "Backup failed. Restarting previously running services:$services" >&2
-      if ! docker compose up -d $services >/dev/null; then
-        echo "Could not restart previously running services:$services" >&2
-      fi
+    # Do not let Compose recreate PostgreSQL or apply a new release on rollback.
+    echo "Backup failed. Restarting previously running containers." >&2
+    if ! wait_for_service "$POSTGRES_SERVICE" 30 ||
+       [ "$(container_id "$POSTGRES_SERVICE")" != "$POSTGRES_CID" ] ||
+       ! docker start $RUNNING_CONTAINERS >/dev/null; then
+      echo "Could not restart previously running containers: $RUNNING_CONTAINERS" >&2
     fi
   fi
 
@@ -357,14 +337,15 @@ if [ "$STOP_APP" -eq 1 ]; then
     echo "Could not list Compose services for the cutover." >&2
     exit 1
   }
-  API_WAS_RUNNING=$(app_was_running "$API_SERVICE")
-  WORKER_WAS_RUNNING=$(app_was_running "$WORKER_SERVICE")
+  api_ids=$(running_containers "$API_SERVICE")
+  worker_ids=$(running_containers "$WORKER_SERVICE")
+  RUNNING_CONTAINERS="$api_ids $worker_ids"
 
   services_to_stop=""
-  if [ "$API_WAS_RUNNING" -eq 1 ]; then
+  if [ -n "$api_ids" ]; then
     services_to_stop="$services_to_stop $API_SERVICE"
   fi
-  if [ "$WORKER_WAS_RUNNING" -eq 1 ]; then
+  if [ -n "$worker_ids" ]; then
     services_to_stop="$services_to_stop $WORKER_SERVICE"
   fi
   if [ -n "$services_to_stop" ]; then

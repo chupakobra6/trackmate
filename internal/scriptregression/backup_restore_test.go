@@ -72,18 +72,18 @@ if [ "$MODE" = restore_restart ]; then
 fi
 case "$*" in
   'compose config --services') [ "$MODE" = config_fail ] && exit 44; printf 'postgres\napi\nworker\n'; exit 0 ;;
-  'compose ps --all -q api'|'compose ps -q api') case "$MODE" in cutover_ps) exit 41 ;; cutover_inspect) printf 'fake-api\n'; exit 0 ;; esac ;;
+  'compose ps --all -q api'|'compose ps -q api') case "$MODE" in cutover_dump) exit 0 ;; cutover_ps) exit 41 ;; cutover_inspect) printf 'fake-api\n'; exit 0 ;; esac ;;
   'inspect --format {{.State.Status}} fake-api') [ "$MODE" = cutover_inspect ] && exit 41 ;;
   'compose ps --all -q worker'|'compose ps -q worker') case "$MODE" in cutover_*) printf 'fake-worker\n'; exit 0 ;; esac ;;
   'inspect --format {{.State.Status}} fake-worker') printf 'running\n'; exit 0 ;;
-  'compose up -d worker') case "$MODE" in cutover_*) exit 0 ;; esac ;;
+  'start fake-worker') [ "$MODE" = cutover_dump ] && exit 0 ;;
   'compose stop worker') case "$MODE" in cutover_*) exit 0 ;; esac ;;
   'compose up -d --no-recreate postgres') case "$MODE" in restore*) exit 0 ;; esac ;;
   'compose stop api worker') [ "$MODE" = restore ] && exit 0 ;;
   'compose ps -q postgres') printf 'fake-postgres\n'; exit 0 ;;
   'inspect --format {{.State.Status}} fake-postgres') case "$MODE" in backup|nohash|cutover_*|openssl_*|config_fail|openssl_*|config_fail) printf 'running\n'; exit 0 ;; esac ;;
   'inspect --format {{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} fake-postgres') printf 'healthy\n'; exit 0 ;;
-  'exec fake-postgres pg_dump -U postgres -d trackmate -Fc'|'compose exec -T postgres pg_dump -U postgres -d trackmate -Fc') case "$MODE" in backup) printf 'partial dump'; exit 42 ;; nohash|cutover_*|openssl_*|config_fail) printf 'new dump'; exit 0 ;; esac ;;
+  'exec fake-postgres pg_dump -U postgres -d trackmate -Fc'|'compose exec -T postgres pg_dump -U postgres -d trackmate -Fc') case "$MODE" in backup|cutover_dump) printf 'partial dump'; exit 42 ;; nohash|cutover_*|openssl_*|config_fail) printf 'new dump'; exit 0 ;; esac ;;
   'cp '*" fake-postgres:/tmp/trackmate_backup_verify_"*'.dump') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) exit 0 ;; esac ;;
   'exec fake-postgres pg_restore --list /tmp/trackmate_backup_verify_'*'.dump') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) exit 0 ;; esac ;;
   'exec fake-postgres postgres --version') case "$MODE" in nohash|cutover_*|openssl_*|config_fail) printf 'PostgreSQL fake\n'; exit 0 ;; esac ;;
@@ -311,6 +311,16 @@ func TestBackupWithoutHasherPreservesExistingFiles(t *testing.T) {
 		if err != nil || string(b) != contents {
 			t.Errorf("%s changed: %q, err=%v", suffix, b, err)
 		}
+	}
+}
+
+func TestCutoverDumpFailureRestartsOnlyOriginalWorker(t *testing.T) {
+	dir, env := scriptEnv(t, "cutover_dump")
+	out := runScript(t, env, 42, "backup_docker_db.sh", "--output", filepath.Join(dir, "backup.dump"), "--stop-app")
+	calls := receipts(t, dir)
+	stop := slices.Index(calls, "compose stop worker")
+	if stop < 0 || slices.Index(calls, "start fake-worker") <= stop {
+		t.Fatalf("expected original worker to restart without Compose dependencies: %q\n%s", calls, out)
 	}
 }
 

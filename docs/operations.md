@@ -9,13 +9,21 @@ Do not run these commands against production by accident. Check the current
 
 ## NL resource limits
 
-Compose limits the API to 192 MiB of RAM and the worker to 256 MiB.
-Each has up to 64 MiB of additional swap where supported. These limits
-are ceilings, not reservations. Check cgroup memory usage and OOM events
-before applying changes with `docker update`. Verify container IDs, start
-times, health and queue progress afterwards. The settings also apply to
-local Compose. PostgreSQL needs a separate budget including shared buffers,
-concurrent connections and maintenance; do not size it from one process RSS.
+В Compose у API 192 МиБ RAM, у worker 256 МиБ, у PostgreSQL 768 МиБ.
+Сверх каждого лимита доступно до 64 МиБ swap, только если он есть на хосте.
+Это потолки, а не резервы. Бюджет БД рассчитан на shared_buffers 128 МиБ,
+два пула по 8 соединений, work_mem 4 МиБ и обслуживание (до трёх процессов
+autovacuum с maintenance_work_mem 64 МиБ). Это не верхняя оценка для
+произвольной нагрузки: один запрос может выполнить несколько сортировок.
+При росте БД или параллелизма сверяй доступную RAM хоста, memory.current,
+memory.peak и memory.events всей cgroup, в том числе во время резервирования.
+
+API и worker запускаются как 10001:10001 без capabilities, с запретом
+повышения привилегий и корневой ФС только для чтения. В production для них
+не нужен том. Локально единственная запись приложения – отметка готовности
+в отдельном tmpfs каждого контейнера; при смене UID/GID обнови и владельца
+tmpfs в `docker-compose.local.yml`. CLI отчётов принимает текст через stdin.
+Данные PostgreSQL остаются на отдельном записываемом томе.
 
 ## Local Docker
 
@@ -93,7 +101,8 @@ files are readable only by the account that creates them.
 Перед остановкой для финальной копии скрипт подтверждает состояние `api` и
 `worker` по Compose. При ошибке чтения или переходном состоянии он завершает
 работу без остановки приложений. При обычной ошибке после остановки он
-запускает ранее работавшие сервисы. В режиме `--force` ошибка до публикации
+проверяет готовность прежнего контейнера БД и запускает по ID только ранее
+работавшие приложения без пересоздания зависимостей. В режиме `--force` ошибка до публикации
 дампа сохраняет прежний комплект. Если после аварийного завершения остался
 рабочий каталог, перед повтором проверь, что прежний процесс завершился,
 сверь комплект и сохрани оставшиеся внутри материалы восстановления.
@@ -183,12 +192,39 @@ docker compose ps
 make docker-db-backup-stop
 ```
 
-3. Pull the intended code and rebuild.
+3. Сверь SHA текущей и целевой версий, сохрани прежние образы для возврата.
+   Для новой версии приложения собери образы вне production, загрузи на хост
+   и проверь их ID. Если изменился только Compose, используй текущие образы.
+   Проверь готовность БД. Для выпуска с миграциями сначала останови запись
+   и сделай финальную копию по п. 2, затем отдельно выполни
+   `docker compose run --rm --no-deps --pull never migrate`. При ошибке
+   миграции не запускай новую версию. Без миграций этот шаг не нужен.
 
 ```bash
 git pull --ff-only
-docker compose up -d --build
+docker compose exec -T postgres pg_isready -U postgres -d trackmate
+# Здесь при необходимости выполняется миграция.
+docker compose up -d --no-deps --no-build --pull never --wait api
+docker compose up -d --no-deps --no-build --pull never --wait worker
 ```
+
+Не запускай общий `up`: он может пересоздать PostgreSQL. В частности,
+`docker update` применяет бюджет памяти без перезапуска, но не меняет
+записанный Compose-хеш. Для действующего контейнера при переходе на
+текущий бюджет после проверки запаса памяти:
+
+```bash
+db=$(docker compose ps -q postgres)
+docker update --memory 768m --memory-swap 832m "$db"
+docker exec "$db" cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max /sys/fs/cgroup/memory.events
+```
+
+В cgroup v2 ожидаются 805306368 и 67108864 байт; сверь также неизменность
+ID, времени старта, тома и здоровья. При нехватке памяти увеличь оба лимита
+с учётом RAM хоста: `docker update --memory 0` не снимает ограничение.
+Хеш обновится при следующей плановой замене контейнера БД. Для возврата
+приложений без изменения схемы используй прежние Compose и образы с теми
+же параметрами запуска по одному сервису.
 
 4. Verify health and logs.
 
@@ -232,13 +268,8 @@ Never run two Telegram polling runtimes for the same bot token at the same time.
 
 Если проверка БД завершилась ошибкой до запуска `api` и `worker`, верните прежний digest и проверьте запуск с тем же томом. При ошибке целостности оставьте запись остановленной и проверьте восстановление финальной копии в отдельный том.
 
-The small production host also needs bounded Docker storage. Trackmate builds
-three application services from the repository, so repeated
-`docker compose up -d --build` runs can accumulate BuildKit cache. Keep Docker
-container logs bounded (`10m` per file, three files), prune only unused build
-cache older than 14 days on a weekly schedule, and keep the cache near `2G`.
-Do not use `docker system prune -a`: it is broader than the known failure mode
-and can remove recovery images needed by the running deployment.
+Журналы Docker ограничены тремя файлами по 10 МиБ. Не используй
+`docker system prune -a`: он может удалить образы для возврата.
 
 ## Schema Checks
 
