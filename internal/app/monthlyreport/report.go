@@ -9,10 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
+	"reflect"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/igor/trackmate/internal/storage/postgres"
@@ -22,7 +21,7 @@ import (
 )
 
 type Sender interface {
-	SendMessage(context.Context, telegram.SendMessageRequest) (telegram.Message, error)
+	SendRichMessageOnce(context.Context, telegram.SendRichMessageRequest) (telegram.Message, error)
 }
 type Service struct {
 	DB     *pgxpool.Pool
@@ -60,28 +59,24 @@ func Month(month, timezone string, now time.Time) (Period, error) {
 	return Period{month, timezone, start, end}, nil
 }
 
-// Prepare validates and canonicalizes the message before hashing or HTML escaping.
-// Outer whitespace is removed to match Telegram's sendMessage normalization.
-func Prepare(text string) (escaped, hash string, err error) {
-	prepared, err := prepare(text)
-	return prepared.html, prepared.hash, err
-}
-
-type preparedMessage struct{ text, html, hash string }
-
-func prepare(text string) (preparedMessage, error) {
+// Prepare returns canonical Markdown, its hash and the exact native Telegram layout.
+func Prepare(text string) (Receipt, error) {
 	if !utf8.ValidString(text) {
-		return preparedMessage{}, fmt.Errorf("report must be valid UTF-8")
+		return Receipt{}, fmt.Errorf("report must be valid UTF-8")
 	}
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if text == "" {
-		return preparedMessage{}, fmt.Errorf("report is empty")
+		return Receipt{}, fmt.Errorf("report is empty")
 	}
-	if len(utf16.Encode([]rune(text))) > 4096 {
-		return preparedMessage{}, fmt.Errorf("report exceeds 4096 UTF-16 units")
+	if utf8.RuneCountInString(text) > 32768 {
+		return Receipt{}, fmt.Errorf("report exceeds 32768 Unicode characters")
+	}
+	rich, err := richReport(text)
+	if err != nil {
+		return Receipt{}, err
 	}
 	sum := sha256.Sum256([]byte(text))
-	return preparedMessage{text, html.EscapeString(text), hex.EncodeToString(sum[:])}, nil
+	return Receipt{Text: text, Hash: hex.EncodeToString(sum[:]), Rich: &rich}, nil
 }
 
 type Snapshot struct {
@@ -200,19 +195,19 @@ func (s Service) Snapshot(ctx context.Context, workspace int64, month string) (S
 }
 
 type Receipt struct {
-	Workspace   int64      `json:"workspace"`
-	Month       string     `json:"month"`
-	Status      string     `json:"status"`
-	ChatID      int64      `json:"chat_id"`
-	ThreadID    int64      `json:"thread_id"`
-	Text        string     `json:"text"`
-	HTML        string     `json:"html,omitempty"`
-	Hash        string     `json:"content_hash"`
-	MessageID   *int64     `json:"message_id,omitempty"`
-	ClaimedAt   *time.Time `json:"claimed_at,omitempty"`
-	PublishedAt *time.Time `json:"published_at,omitempty"`
-	Link        string     `json:"link,omitempty"`
-	LastError   *string    `json:"last_error,omitempty"`
+	Workspace   int64                 `json:"workspace"`
+	Month       string                `json:"month"`
+	Status      string                `json:"status"`
+	ChatID      int64                 `json:"chat_id"`
+	ThreadID    int64                 `json:"thread_id"`
+	Text        string                `json:"text"`
+	Rich        *telegram.RichMessage `json:"rich_message,omitempty"`
+	Hash        string                `json:"content_hash"`
+	MessageID   *int64                `json:"message_id,omitempty"`
+	ClaimedAt   *time.Time            `json:"claimed_at,omitempty"`
+	PublishedAt *time.Time            `json:"published_at,omitempty"`
+	Link        string                `json:"link,omitempty"`
+	LastError   *string               `json:"last_error,omitempty"`
 }
 
 func (s Service) target(ctx context.Context, workspace int64, month string) (Receipt, error) {
@@ -243,7 +238,7 @@ func (s Service) Status(ctx context.Context, workspace int64, month string) (Rec
 	return r, err
 }
 func (s Service) Validate(ctx context.Context, workspace int64, month, text string) (Receipt, error) {
-	prepared, err := prepare(text)
+	prepared, err := Prepare(text)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -251,12 +246,12 @@ func (s Service) Validate(ctx context.Context, workspace int64, month, text stri
 	if err != nil {
 		return r, err
 	}
-	if r.Status != "not_published" && r.Hash != prepared.hash {
+	if r.Status != "not_published" && r.Hash != prepared.Hash {
 		return r, fmt.Errorf("month already reserved with different content; reconciliation required")
 	}
-	r.Text = prepared.text
-	r.HTML = prepared.html
-	r.Hash = prepared.hash
+	r.Text = prepared.Text
+	r.Rich = prepared.Rich
+	r.Hash = prepared.Hash
 	return r, nil
 }
 func (s Service) Publish(ctx context.Context, workspace int64, month, text string) (Receipt, error) {
@@ -288,16 +283,12 @@ func (s Service) Publish(ctx context.Context, workspace int64, month, text strin
 		}
 		return r, fmt.Errorf("month reserved concurrently; reconciliation required")
 	}
-	msg, sendErr := s.Sender.SendMessage(ctx, telegram.SendMessageRequest{ChatID: r.ChatID, MessageThreadID: r.ThreadID, Text: r.HTML, ParseMode: "HTML"})
+	msg, sendErr := r.sendOnce(ctx, s.Sender)
 	status := "published"
 	var failure any
 	if sendErr != nil {
 		status = "uncertain"
 		failure = "send failed; verify Telegram and reconcile manually"
-	} else if msg.MessageID <= 0 || msg.Chat.ID != r.ChatID || msg.MessageThreadID != r.ThreadID || msg.Text != r.Text {
-		status = "uncertain"
-		sendErr = fmt.Errorf("Telegram receipt does not match recipient, topic, text and message id")
-		failure = sendErr.Error()
 	}
 	// Persist even if the caller's deadline expired after send. Never automatically reclaim a publishing row.
 	saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -315,4 +306,33 @@ func (s Service) Publish(ctx context.Context, workspace int64, month, text strin
 		return r, fmt.Errorf("delivery uncertain; reconciliation required")
 	}
 	return r, err
+}
+
+// sendOnce compares the returned structure, including headings, emphasis and every cell.
+// The caller must acquire the publication claim before invoking it.
+func (r Receipt) sendOnce(ctx context.Context, sender Sender) (telegram.Message, error) {
+	if r.Rich == nil || len(r.Rich.Blocks) == 0 || r.ThreadID <= 0 || r.ChatID == 0 {
+		return telegram.Message{}, fmt.Errorf("missing rich message or destination")
+	}
+	msg, err := sender.SendRichMessageOnce(ctx, telegram.SendRichMessageRequest{
+		ChatID: r.ChatID, MessageThreadID: r.ThreadID,
+		RichMessage: telegram.InputRichMessage{RichMessage: *r.Rich, SkipEntityDetection: true},
+	})
+	// Telegram omits the text field of a blank table cell. Keep the cell
+	// itself: its position, header flag and alignments still have to match.
+	if msg.RichMessage != nil {
+		for _, block := range msg.RichMessage.Blocks {
+			for _, row := range block.Cells {
+				for i := range row {
+					if row[i].Text == nil {
+						row[i].Text = ""
+					}
+				}
+			}
+		}
+	}
+	if err == nil && (msg.MessageID <= 0 || msg.Chat.ID != r.ChatID || msg.MessageThreadID != r.ThreadID || !reflect.DeepEqual(msg.RichMessage, r.Rich)) {
+		err = fmt.Errorf("Telegram receipt does not match recipient, topic, rich content and message id")
+	}
+	return msg, err
 }

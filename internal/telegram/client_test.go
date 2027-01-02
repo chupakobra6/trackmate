@@ -12,15 +12,15 @@ import (
 	"time"
 )
 
-func TestSendMessageOnceNeverRetriesAndDefaultsToHTML(t *testing.T) {
+func TestSendRichMessageOnceNeverRetries(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusBadGateway, http.StatusGatewayTimeout} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			attempts := 0
 			client := &Client{token: "test-token", http: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				attempts++
-				var request SendMessageRequest
-				if err := json.NewDecoder(req.Body).Decode(&request); err != nil || request.ParseMode != "HTML" {
-					t.Fatalf("expected HTML request: %+v err=%v", request, err)
+				var request SendRichMessageRequest
+				if err := json.NewDecoder(req.Body).Decode(&request); err != nil || len(request.RichMessage.Blocks) != 1 || request.RichMessage.Blocks[0].Text != "hello" || !strings.HasSuffix(req.URL.Path, "/sendRichMessage") {
+					t.Fatalf("expected rich message: %+v err=%v", request, err)
 				}
 				body := `{"ok":true,"result":{"message_id":42}}`
 				if status != http.StatusOK {
@@ -28,7 +28,7 @@ func TestSendMessageOnceNeverRetriesAndDefaultsToHTML(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 			})}}
-			message, err := client.SendMessageOnce(context.Background(), SendMessageRequest{ChatID: -1001, Text: "hello"})
+			message, err := client.SendRichMessageOnce(context.Background(), SendRichMessageRequest{ChatID: -1001, RichMessage: InputRichMessage{RichMessage: RichMessage{Blocks: []RichBlock{{Type: "paragraph", Text: "hello"}}}}})
 			if attempts != 1 || (status == http.StatusOK && (err != nil || message.MessageID != 42)) || (status != http.StatusOK && err == nil) {
 				t.Fatalf("one-shot message=%+v attempts=%d err=%v", message, attempts, err)
 			}
@@ -171,9 +171,12 @@ func TestRejectUnconfirmedTelegramResponses(t *testing.T) {
 				attempts++
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}}
-			for _, send := range []func(context.Context, SendMessageRequest) (Message, error){c.SendMessage, c.SendMessageOnce} {
+			for _, send := range []func() (Message, error){
+				func() (Message, error) { return c.SendMessage(t.Context(), SendMessageRequest{}) },
+				func() (Message, error) { return c.SendRichMessageOnce(t.Context(), SendRichMessageRequest{}) },
+			} {
 				attempts = 0
-				_, err := send(context.Background(), SendMessageRequest{})
+				_, err := send()
 				var apiErr *Error
 				if !errors.As(err, &apiErr) || apiErr.Ambiguous != tc.ambiguous || strings.Contains(err.Error(), c.token) || attempts != 1 {
 					t.Errorf("attempts=%d err=%v", attempts, err)
@@ -200,5 +203,21 @@ func TestSendMessageDoesNotRetryUncertainHTTPStatus(t *testing.T) {
 				t.Fatalf("attempts=%d err=%v", attempts, err)
 			}
 		})
+	}
+}
+
+func TestRichMessageDoesNotFollowRedirect(t *testing.T) {
+	for _, status := range []int{307, 308} {
+		calls := 0
+		c := &Client{token: "test-token", http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls > 1 {
+				t.Fatal("replayed rich message POST")
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{"Location": {"https://other.invalid/replay"}}, Body: http.NoBody}, nil
+		})}}
+		if _, err := c.SendRichMessageOnce(t.Context(), SendRichMessageRequest{}); err == nil || calls != 1 {
+			t.Fatalf("status=%d calls=%d err=%v", status, calls, err)
+		}
 	}
 }

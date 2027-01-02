@@ -102,12 +102,8 @@ func (c *Client) SendMessage(ctx context.Context, request SendMessageRequest) (M
 	return response.Result, nil
 }
 
-// SendMessageOnce sends a message without automatic retries, including HTTP errors.
-// It is intended for commands that require explicit review before another send.
-func (c *Client) SendMessageOnce(ctx context.Context, request SendMessageRequest) (Message, error) {
-	if request.ParseMode == "" {
-		request.ParseMode = "HTML"
-	}
+// SendRichMessageOnce never retries; an uncertain result needs reconciliation.
+func (c *Client) SendRichMessageOnce(ctx context.Context, request SendRichMessageRequest) (Message, error) {
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return Message{}, err
@@ -116,7 +112,7 @@ func (c *Client) SendMessageOnce(ctx context.Context, request SendMessageRequest
 		return Message{}, err
 	}
 	var response apiResponse[Message]
-	if err := c.callJSONOnce(ctx, "sendMessage", encoded, &response); err != nil {
+	if err := c.callJSONOnce(ctx, "sendRichMessage", encoded, &response); err != nil {
 		c.recordRateLimit(err)
 		return Message{}, err
 	}
@@ -240,7 +236,7 @@ func (c *Client) callJSON(ctx context.Context, method string, request any, dest 
 			return nil
 		}
 		var apiErr *Error
-		if attempt == attempts || (method == "sendMessage" && errors.As(lastErr, &apiErr) && apiErr.Ambiguous) || !IsTransientRequestError(lastErr) {
+		if attempt == attempts || (isSend(method) && errors.As(lastErr, &apiErr) && apiErr.Ambiguous) || !IsTransientRequestError(lastErr) {
 			return lastErr
 		}
 		if c.logger != nil {
@@ -264,14 +260,21 @@ func (c *Client) callJSONOnce(ctx context.Context, method string, encoded []byte
 	var wroteRequest atomic.Bool
 	trace := &httptrace.ClientTrace{WroteHeaders: func() { wroteRequest.Store(true) }, WroteRequest: func(httptrace.WroteRequestInfo) { wroteRequest.Store(true) }}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-	resp, err := c.http.Do(req)
+	client := c.http
+	if method == "sendRichMessage" {
+		// 307/308 can replay the POST body, even to a different host.
+		once := *client
+		once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &once
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		return c.redactError(&Error{Method: method, Description: err.Error(), Ambiguous: method == "sendMessage" && wroteRequest.Load()})
+		return c.redactError(&Error{Method: method, Description: err.Error(), Ambiguous: isSend(method) && wroteRequest.Load()})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		apiErr := &Error{Method: method, StatusCode: resp.StatusCode, Description: string(body), Ambiguous: method == "sendMessage" && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout)}
+		apiErr := &Error{Method: method, StatusCode: resp.StatusCode, Description: string(body), Ambiguous: isSend(method) && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout)}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			var response struct {
 				Parameters struct {
@@ -303,10 +306,10 @@ func (r *apiResponse[T]) decode(method string, body io.Reader) error {
 	// A failed attempt can leave partial fields. Never reuse them on retry.
 	var next apiResponse[T]
 	if err := json.NewDecoder(body).Decode(&next); err != nil {
-		return &Error{Method: method, Description: err.Error(), Ambiguous: method == "sendMessage"}
+		return &Error{Method: method, Description: err.Error(), Ambiguous: isSend(method)}
 	}
 	if next.OK == nil {
-		return &Error{Method: method, Description: "missing ok", Ambiguous: method == "sendMessage"}
+		return &Error{Method: method, Description: "missing ok", Ambiguous: isSend(method)}
 	}
 	if !*next.OK {
 		if next.Description == "" {
@@ -350,7 +353,7 @@ func (c *Client) waitRateLimit(ctx context.Context) error {
 
 func retryAttempts(method string) int {
 	switch method {
-	case "getUpdates", "answerCallbackQuery", "sendMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage", "pinChatMessage", "getChat", "getChatMember", "createForumTopic", "editForumTopic":
+	case "getUpdates", "answerCallbackQuery", "sendMessage", "sendRichMessage", "editMessageText", "editMessageReplyMarkup", "deleteMessage", "pinChatMessage", "getChat", "getChatMember", "createForumTopic", "editForumTopic":
 		return 3
 	default:
 		return 1
@@ -368,13 +371,15 @@ func retryDelay(attempt int) time.Duration {
 	}
 }
 
+func isSend(method string) bool { return method == "sendMessage" || method == "sendRichMessage" }
+
 func requestTimeout(method string) time.Duration {
 	switch method {
 	case "getUpdates":
 		return 70 * time.Second
 	case "answerCallbackQuery":
 		return 8 * time.Second
-	case "sendMessage":
+	case "sendMessage", "sendRichMessage":
 		return 60 * time.Second
 	case "editMessageText", "editMessageReplyMarkup":
 		return 20 * time.Second

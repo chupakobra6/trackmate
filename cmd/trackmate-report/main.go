@@ -23,7 +23,7 @@ func main() {
 }
 func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
-		fmt.Fprintln(out, "Usage: trackmate-report <snapshot|status|validate|publish> --workspace ID --month YYYY-MM [--file PATH|-] [--dry-run]\nReports accept one plain UTF-8 message, up to 4096 UTF-16 units. publish --dry-run is validate. Publishing or uncertain status requires manual reconciliation; never resend automatically.")
+		fmt.Fprintln(out, "Usage: trackmate-report <snapshot|status|validate|publish> --workspace ID --month YYYY-MM [--file PATH|-] [--dry-run]\nReports accept one Markdown rich message, up to 32768 Unicode characters. publish --dry-run is validate. Publishing or uncertain status requires manual reconciliation; never resend automatically.")
 		return nil
 	}
 	command := args[0]
@@ -36,7 +36,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	flags.SetOutput(errOut)
 	workspace := flags.Int64("workspace", 0, "database workspace id")
 	month := flags.String("month", "", "completed calendar month YYYY-MM in workspace timezone")
-	path := flags.String("file", "", "plain UTF-8 text file; - reads stdin")
+	path := flags.String("file", "", "UTF-8 Markdown file; - reads stdin")
 	dry := flags.Bool("dry-run", false, "validate without sending")
 	if err := flags.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
@@ -66,15 +66,16 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			defer file.Close()
 			reader = file
 		}
-		data, err := io.ReadAll(io.LimitReader(reader, 65537))
+		const maxBytes = 256 << 10 // Allow UTF-8 and surrounding whitespace before canonicalization.
+		data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
 		if err != nil {
 			return err
 		}
-		if len(data) > 65536 {
+		if len(data) > maxBytes {
 			return fmt.Errorf("report input too large")
 		}
 		text = string(data)
-		if _, _, err := monthlyreport.Prepare(text); err != nil {
+		if _, err := monthlyreport.Prepare(text); err != nil {
 			return err
 		}
 	}
@@ -100,7 +101,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 			if err = cfg.RequireBotToken(); err != nil {
 				return err
 			}
-			service.Sender = singleSend{telegram.NewClient(cfg.BotToken, nil)}
+			service.Sender = telegram.NewClient(cfg.BotToken, nil)
 		}
 	}
 	var result any
@@ -125,11 +126,4 @@ func run(args []string, in io.Reader, out, errOut io.Writer) error {
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(result)
-}
-
-// singleSend uses the existing transport without implicit send retries.
-type singleSend struct{ client *telegram.Client }
-
-func (s singleSend) SendMessage(ctx context.Context, request telegram.SendMessageRequest) (telegram.Message, error) {
-	return s.client.SendMessageOnce(ctx, request)
 }

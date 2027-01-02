@@ -56,8 +56,8 @@ func TestReadOnlyCommandsWithoutToken(t *testing.T) {
 		t.Fatal("read-only commands mutated publication", count, err)
 	}
 	text := "already sent"
-	_, hash, _ := monthlyreport.Prepare(text)
-	if _, err = pool.Exec(context.Background(), `INSERT INTO monthly_reports(workspace_group_id,month,status,content_hash,text,chat_id,thread_id,message_id,published_at) VALUES(1,'2026-09-01','published',$1,$2,-100123,7,999,now())`, hash, text); err != nil {
+	prepared, _ := monthlyreport.Prepare(text)
+	if _, err = pool.Exec(context.Background(), `INSERT INTO monthly_reports(workspace_group_id,month,status,content_hash,text,chat_id,thread_id,message_id,published_at) VALUES(1,'2026-09-01','published',$1,$2,-100123,7,999,now())`, prepared.Hash, text); err != nil {
 		t.Fatal(err)
 	}
 	var receipt, errOut bytes.Buffer

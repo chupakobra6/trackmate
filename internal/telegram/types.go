@@ -44,6 +44,7 @@ type CallbackQuery struct {
 }
 
 type Message struct {
+	RichMessage     *RichMessage          `json:"rich_message,omitempty"`
 	ReplyMarkup     *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
 	MessageID       int64                 `json:"message_id"`
 	MessageThreadID int64                 `json:"message_thread_id,omitempty"`

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"html"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -68,16 +67,16 @@ func TestSnapshotCoverage(t *testing.T) {
 }
 
 type fakeSender struct {
-	calls     atomic.Int32
-	started   chan struct{}
-	release   chan struct{}
-	err       error
-	mismatch  bool
-	trimOuter bool
+	calls    atomic.Int32
+	started  chan struct{}
+	release  chan struct{}
+	err      error
+	mismatch bool
+
 	afterSend func()
 }
 
-func (f *fakeSender) SendMessage(ctx context.Context, r telegram.SendMessageRequest) (telegram.Message, error) {
+func (f *fakeSender) SendRichMessageOnce(ctx context.Context, r telegram.SendRichMessageRequest) (telegram.Message, error) {
 	f.calls.Add(1)
 	if f.started != nil {
 		close(f.started)
@@ -88,12 +87,10 @@ func (f *fakeSender) SendMessage(ctx context.Context, r telegram.SendMessageRequ
 	if f.err != nil {
 		return telegram.Message{}, f.err
 	}
-	m := telegram.Message{MessageID: 999, Chat: telegram.Chat{ID: r.ChatID}, MessageThreadID: r.MessageThreadID, Text: html.UnescapeString(r.Text)}
-	if f.trimOuter {
-		m.Text = strings.TrimSpace(m.Text)
-	}
+	m := telegram.Message{MessageID: 999, Chat: telegram.Chat{ID: r.ChatID}, MessageThreadID: r.MessageThreadID, RichMessage: &r.RichMessage.RichMessage}
+
 	if f.mismatch {
-		m.Text = "wrong"
+		m.RichMessage = &telegram.RichMessage{Blocks: []telegram.RichBlock{{Type: "paragraph", Text: "wrong"}}}
 	}
 	if f.afterSend != nil {
 		f.afterSend()
@@ -194,23 +191,23 @@ func TestPublishPersistenceFailureDoesNotResend(t *testing.T) {
 	}
 }
 
-func TestPublishCanonicalTextSurvivesTelegramTrimming(t *testing.T) {
+func TestPublishCanonicalLongMarkdown(t *testing.T) {
 	s := fixture(t)
-	f := &fakeSender{trimOuter: true}
+	f := &fakeSender{}
 	s.Sender = f
-	text := "\n\t report <&> 😀\n\n  keep interior spaces  \nlast line\n "
-	canonical := "report <&> 😀\n\n  keep interior spaces  \nlast line"
-	_, hash, _ := Prepare(canonical)
+	canonical := "# Итоги\n\n" + strings.Repeat("Больше 4096. ", 420) + "\n\n## Отзыв\n\n**Пример** <&> 😀\n\n  internal spaces  \nlast line"
+	text := "\n\t " + canonical + "\n "
+	prepared, _ := Prepare(canonical)
 	validated, err := s.Validate(context.Background(), 1, "2026-09", text)
-	if err != nil || validated.Text != canonical || validated.Hash != hash {
+	if err != nil || validated.Text != canonical || validated.Hash != prepared.Hash {
 		t.Fatal(validated, err)
 	}
 	published, err := s.Publish(context.Background(), 1, "2026-09", text)
-	if err != nil || published.Status != "published" || published.Text != canonical || published.Hash != hash {
+	if err != nil || published.Status != "published" || published.Text != canonical || published.Hash != prepared.Hash {
 		t.Fatal(published, err)
 	}
 	persisted, err := s.Status(context.Background(), 1, "2026-09")
-	if err != nil || persisted.Text != canonical || persisted.Hash != hash || persisted.Status != "published" {
+	if err != nil || persisted.Text != canonical || persisted.Hash != prepared.Hash || persisted.Status != "published" {
 		t.Fatal(persisted, err)
 	}
 	again, err := s.Publish(context.Background(), 1, "2026-09", canonical+"\n\t")
